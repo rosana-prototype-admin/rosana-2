@@ -45,6 +45,10 @@ class OpportunitySerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if self.instance is not None:
+            if 'lead_agency' in attrs and attrs['lead_agency'] != self.instance.lead_agency:
+                raise serializers.ValidationError(
+                    {'lead_agency': 'The Lead Agency cannot be changed after the opportunity is created.'}
+                )
             for field in ('focus_area', 'specific_focus_area'):
                 if field in attrs and attrs[field] != getattr(self.instance, field):
                     raise serializers.ValidationError({field: 'This field cannot be changed after creation.'})

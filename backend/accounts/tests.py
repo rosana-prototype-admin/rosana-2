@@ -597,8 +597,8 @@ class AdminUserManagementTests(APITestCase):
     def test_admin_can_read_and_update_company_subscription_record(self):
         self.client.force_authenticate(user=self.admin)
         response = self.client.get(reverse('admin-group-subscription', args=[self.company.pk]))
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['plan_code'], 'none')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(UserSubscription.objects.filter(group=self.company).count(), 0)
 
         response = self.client.patch(
             reverse('admin-group-subscription', args=[self.company.pk]),
@@ -609,7 +609,7 @@ class AdminUserManagementTests(APITestCase):
         self.assertEqual(response.data['status'], 'trialing')
         self.assertEqual(response.data['seat_limit'], 5)
         self.assertEqual(UserSubscription.objects.filter(group=self.company).count(), 1)
-        event = AuditEvent.objects.get(action='subscription.updated')
+        event = AuditEvent.objects.get(action='subscription.created')
         self.assertEqual(event.group_id, self.company.pk)
         self.assertEqual(event.after['seat_limit'], 5)
 

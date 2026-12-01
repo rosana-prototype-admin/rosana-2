@@ -1,4 +1,5 @@
 from django.db.models import Q
+from django.http import Http404
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, serializers, status
@@ -115,20 +116,41 @@ class AdminGroupSubscriptionView(generics.RetrieveUpdateAPIView):
     serializer_class = AdminSubscriptionSerializer
     permission_classes = [IsPlatformAdmin]
 
-    def get_object(self):
+    def get_group(self):
         group = get_object_or_404(Group, pk=self.kwargs['group_pk'])
         if group.parent_id is not None:
             raise serializers.ValidationError(
                 {'detail': 'Subscriptions must be managed on a top-level organization group.'}
             )
+        return group
+
+    def get_object(self):
+        group = self.get_group()
         subscription = group.subscriptions.order_by('-starts_at', '-created_at').first()
         if subscription is None:
-            subscription = UserSubscription.objects.create(
-                group=group,
-                plan_code='none',
-                starts_at=timezone.now(),
-            )
+            raise Http404
         return subscription
+
+    def update(self, request, *args, **kwargs):
+        """Treat an explicit save as the only implicit-subscription creation path."""
+        group = self.get_group()
+        subscription = group.subscriptions.order_by('-starts_at', '-created_at').first()
+        if subscription is None:
+            data = request.data.copy()
+            data.setdefault('plan_code', 'none')
+            data.setdefault('starts_at', timezone.now())
+            serializer = self.get_serializer(data=data, partial=kwargs.pop('partial', False))
+            serializer.is_valid(raise_exception=True)
+            created = serializer.save(group=group)
+            record_admin_event(
+                request,
+                'subscription.created',
+                created,
+                after=AdminSubscriptionSerializer(created).data,
+                group=group,
+            )
+            return Response(AdminSubscriptionSerializer(created).data)
+        return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         subscription = self.get_object()

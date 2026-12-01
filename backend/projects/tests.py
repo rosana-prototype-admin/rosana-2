@@ -177,6 +177,20 @@ class OpportunityCreationTests(OpportunityTestCase):
 
 
 class OpportunityImmutabilityTests(OpportunityTestCase):
+    def test_lead_agency_immutable_after_creation(self):
+        other_group = Group.objects.create(name='Other Lead Agency', admin=self.manager)
+        self.client.force_authenticate(user=self.manager)
+        response = self.client.patch(
+            f'/api/opportunities/{self.opportunity.pk}/',
+            {'lead_agency': other_group.pk},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('lead_agency', response.data)
+        self.assertIn('cannot be changed', response.data['lead_agency'][0])
+        self.opportunity.refresh_from_db()
+        self.assertEqual(self.opportunity.lead_agency_id, self.lead_agency.pk)
+
     def test_focus_area_immutable_after_creation(self):
         other_focus_area = FocusArea.objects.exclude(pk=self.vru.pk).first()
         self.client.force_authenticate(user=self.manager)
