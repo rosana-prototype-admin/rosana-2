@@ -10,6 +10,21 @@ from .models import Group, Membership, RosanaRole, group_creates_cycle
 from .permissions import GROUP_PERMISSION_CODES, default_group_permissions, normalize_group_permissions
 
 
+class GroupDiscoverySerializer(serializers.ModelSerializer):
+    """Non-sensitive group data used by authenticated group discovery."""
+
+    admin_display_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Group
+        fields = ['id', 'name', 'admin_display_name']
+        read_only_fields = fields
+
+    def get_admin_display_name(self, obj):
+        display_name = f'{obj.admin.first_name} {obj.admin.last_name}'.strip()
+        return display_name or None
+
+
 class GroupSerializer(serializers.ModelSerializer):
     admin = UserSearchResultSerializer(read_only=True)
     members = serializers.SerializerMethodField()  # effective (transitive) members

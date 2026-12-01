@@ -4,11 +4,13 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from accounts.entitlements import (
+    AccessState,
     can_use_feature,
     can_view_existing,
     entitlement_context,
     feature_denial_message,
     is_platform_admin,
+    subscription_access_state,
     subscription_for_group,
 )
 from groups.permissions import has_group_permission, has_opportunity_permission, user_has_group_membership
@@ -108,6 +110,25 @@ def can_invite(user, opportunity):
 def can_manage_roles(user, opportunity):
     """Whether `user` may change or revoke an existing member's role on `opportunity`."""
     return opportunity.manager_id == user.pk
+
+
+def enforce_opportunity_membership_write_access(user, opportunity, has_authority, action_label):
+    """Enforce the shared authorization policy for opportunity member writes."""
+    if not has_authority:
+        raise PermissionDenied(f'You do not have permission to {action_label}.')
+
+    lead_agency = opportunity.lead_agency
+    subscription = subscription_for_group(lead_agency)
+    if subscription is None or subscription_access_state(subscription) != AccessState.ACTIVE:
+        raise PermissionDenied(feature_denial_message(user, 'analyze', lead_agency))
+
+    if not can_write(user, opportunity):
+        raise PermissionDenied('You do not have write access to this opportunity.')
+
+    if not has_group_permission(user, lead_agency, 'create_modify_opportunity'):
+        raise PermissionDenied(
+            "You do not have permission to manage members through this opportunity's lead agency."
+        )
 
 
 class OpportunityAccessPermission(BasePermission):

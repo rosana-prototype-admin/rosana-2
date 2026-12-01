@@ -7,6 +7,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import MemberDialog from '../components/MemberDialog'
 import GroupInviteDialog from '../components/GroupInviteDialog'
 import { useAuth } from '../hooks/useAuth'
+import { apiErrorMessage } from '../utils/apiError'
 import '../styles/editorForm.css'
 import '../styles/formFeedback.css'
 import '../styles/actionToolbar.css'
@@ -44,8 +45,8 @@ export default function OpportunityMembersPage() {
       const data = await listMembers(id)
       setMembers(data)
       setError('')
-    } catch {
-      setError('Unable to load members. Please try again.')
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Unable to load members. Please try again.'))
     }
   }, [id])
 
@@ -65,7 +66,7 @@ export default function OpportunityMembersPage() {
           setLoadError(
             err.response?.status === 404
               ? 'Opportunity not found.'
-              : 'Unable to load this opportunity. You may not have access to it.',
+              : apiErrorMessage(err, 'Unable to load this opportunity. You may not have access to it.'),
           )
         }
       } finally {
@@ -93,13 +94,7 @@ export default function OpportunityMembersPage() {
       setIsInviteOpen(false)
       await loadMembers()
     } catch (err) {
-      const data = err.response?.data
-      const message = Array.isArray(data?.non_field_errors)
-        ? data.non_field_errors[0]
-        : Array.isArray(data?.identifier)
-          ? data.identifier[0]
-          : 'Unable to invite this user. Please try again.'
-      setDialogError(message)
+      setDialogError(apiErrorMessage(err, 'Unable to invite this user. Please try again.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -113,13 +108,7 @@ export default function OpportunityMembersPage() {
       setIsInviteGroupOpen(false)
       await loadMembers()
     } catch (err) {
-      const data = err.response?.data
-      const message = Array.isArray(data?.group_id)
-        ? data.group_id[0]
-        : Array.isArray(data?.non_field_errors)
-          ? data.non_field_errors[0]
-          : 'Unable to invite this group. Please try again.'
-      setInviteGroupError(message)
+      setInviteGroupError(apiErrorMessage(err, 'Unable to invite this group. Please try again.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -133,8 +122,8 @@ export default function OpportunityMembersPage() {
       await changeMemberRole(id, selectedMember.id, role)
       setIsEditOpen(false)
       await loadMembers()
-    } catch {
-      setDialogError('Unable to update this member. Please try again.')
+    } catch (err) {
+      setDialogError(apiErrorMessage(err, 'Unable to update this member. Please try again.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -148,8 +137,8 @@ export default function OpportunityMembersPage() {
       setSelectedUserId(null)
       setIsRemoveOpen(false)
       await loadMembers()
-    } catch {
-      setError('Unable to remove this member. Please try again.')
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Unable to remove this member. Please try again.'))
       setIsRemoveOpen(false)
     } finally {
       setIsSubmitting(false)

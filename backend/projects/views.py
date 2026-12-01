@@ -16,6 +16,7 @@ from .permissions import (
     StrategyAncestorScopedMixin,
     can_invite,
     can_manage_roles,
+    enforce_opportunity_membership_write_access,
     entitled_opportunity_queryset,
     has_group_permission,
     has_opportunity_permission,
@@ -49,6 +50,14 @@ def _opportunity_members(opportunity):
     members += [_entry(user, 'delegate') for user in opportunity.delegates.all()]
     members += [_entry(user, 'stakeholder') for user in opportunity.stakeholders.all()]
     return members
+
+
+def _membership_opportunity(request, pk):
+    """Resolve a visible opportunity before applying mutation entitlements."""
+    return get_object_or_404(
+        Opportunity.objects.visible_to(request.user).select_related('lead_agency', 'manager'),
+        pk=pk,
+    )
 
 
 class OpportunityViewSet(viewsets.ModelViewSet):
@@ -93,10 +102,15 @@ class OpportunityViewSet(viewsets.ModelViewSet):
         if request.method == 'POST':
             # Inviting is manager-only (can_invite), which is stricter than the
             # can_write check OpportunityAccessPermission would apply by
-            # default, so fetch via the read-scoped queryset and check explicitly.
-            opportunity = get_object_or_404(self.get_queryset(), pk=pk)
-            if not can_invite(request.user, opportunity):
-                raise PermissionDenied('You do not have permission to invite members to this opportunity.')
+            # default, so resolve ordinary visibility first and check mutation
+            # entitlements explicitly below.
+            opportunity = _membership_opportunity(request, pk)
+            enforce_opportunity_membership_write_access(
+                request.user,
+                opportunity,
+                can_invite(request.user, opportunity),
+                'invite members to this opportunity',
+            )
             serializer = InviteMemberSerializer(data=request.data, context={'opportunity': opportunity})
             serializer.is_valid(raise_exception=True)
             serializer.save()
@@ -111,9 +125,13 @@ class OpportunityViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='invite-group')
     def invite_group(self, request, pk=None):
         # Manager-only, same gate as the single-user invite above.
-        opportunity = get_object_or_404(self.get_queryset(), pk=pk)
-        if not can_invite(request.user, opportunity):
-            raise PermissionDenied('You do not have permission to invite members to this opportunity.')
+        opportunity = _membership_opportunity(request, pk)
+        enforce_opportunity_membership_write_access(
+            request.user,
+            opportunity,
+            can_invite(request.user, opportunity),
+            'invite members to this opportunity',
+        )
         serializer = InviteGroupSerializer(data=request.data, context={'opportunity': opportunity})
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -123,9 +141,13 @@ class OpportunityViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['patch', 'delete'], url_path=r'members/(?P<user_id>\d+)')
     def member_detail(self, request, pk=None, user_id=None):
-        opportunity = get_object_or_404(self.get_queryset(), pk=pk)
-        if not can_manage_roles(request.user, opportunity):
-            raise PermissionDenied("You do not have permission to manage this opportunity's members.")
+        opportunity = _membership_opportunity(request, pk)
+        enforce_opportunity_membership_write_access(
+            request.user,
+            opportunity,
+            can_manage_roles(request.user, opportunity),
+            "manage this opportunity's members",
+        )
 
         is_delegate = opportunity.delegates.filter(pk=user_id).exists()
         is_stakeholder = opportunity.stakeholders.filter(pk=user_id).exists()

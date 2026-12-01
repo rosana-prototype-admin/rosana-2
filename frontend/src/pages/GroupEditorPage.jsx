@@ -7,7 +7,7 @@ import {
   inviteGroupMember,
   listGroupMembers,
   listGroupPermissionDefinitions,
-  listGroups,
+  listMyGroups,
   removeGroupMember,
   setGroupAdmin,
   updateGroup,
@@ -115,7 +115,7 @@ export default function GroupEditorPage() {
         // Keep the editor usable if that optional parent-picker request fails.
         let groupsData = []
         try {
-          groupsData = await listGroups()
+          groupsData = await listMyGroups()
         } catch (err) {
           if (!isNew) throw err
         }

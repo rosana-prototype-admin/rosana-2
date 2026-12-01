@@ -210,6 +210,26 @@ def user_has_group_membership(user, group):
     )
 
 
+def can_view_group_members(user, group):
+    """Whether ``user`` may receive the group's member profile records."""
+    if user is None or not user.is_authenticated or not user.is_active:
+        return False
+    from accounts.entitlements import is_platform_admin
+
+    # Platform-admin access is virtual and must not create a Membership row.
+    if is_platform_admin(user) or user_has_group_membership(user, group):
+        return True
+    return any(
+        has_group_permission(user, group, permission_code)
+        for permission_code in (
+            'add_new_user',
+            'approve_new_user',
+            'delete_user',
+            'change_user_permissions',
+        )
+    )
+
+
 def user_has_any_group_membership(user):
     from django.db.models import Q
     from .models import Group

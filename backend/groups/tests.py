@@ -54,6 +54,20 @@ class GroupCrudTests(GroupsTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual({group['name'] for group in response.data}, {'Admin group', 'Member group', 'Unrelated group'})
 
+    def test_platform_admin_can_view_unrelated_group_without_becoming_a_member(self):
+        group = Group.objects.create(name='Unrelated group', admin=self.other)
+        self.admin.is_staff = True
+        self.admin.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.admin)
+
+        detail_response = self.client.get(f'/api/groups/{group.pk}/')
+        members_response = self.client.get(self.members_url(group))
+
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(members_response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Membership.objects.filter(user=self.admin, group=group).exists())
+        self.assertNotIn(self.admin.pk, [member['id'] for member in members_response.data])
+
     def test_platform_admin_can_delete_group(self):
         group = Group.objects.create(name='Imported group', admin=self.other)
         self.admin.is_staff = True
@@ -136,6 +150,66 @@ class GroupCrudTests(GroupsTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['name'], 'City of Raleigh DOT')
+
+    def test_group_discovery_does_not_expose_admin_or_member_profiles(self):
+        self.admin.first_name = 'Admin'
+        self.admin.last_name = 'Person'
+        self.admin.save(update_fields=['first_name', 'last_name'])
+        group = Group.objects.create(name='Discoverable group', admin=self.admin)
+        Membership.objects.create(user=self.other, group=group)
+
+        self.client.force_authenticate(user=self.other)
+        response = self.client.get('/api/groups/', {'q': 'Discoverable'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [{
+            'id': group.pk,
+            'name': 'Discoverable group',
+            'admin_display_name': 'Admin Person',
+        }])
+
+    def test_unrelated_group_detail_uses_discovery_serializer(self):
+        group = Group.objects.create(name='Unrelated group', admin=self.other)
+        Membership.objects.create(user=self.admin, group=group)
+
+        stranger = User.objects.create_user(username='stranger', email='stranger@example.com', password='pw')
+        self.client.force_authenticate(user=stranger)
+        response = self.client.get(f'/api/groups/{group.pk}/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(set(response.data), {'id', 'name', 'admin_display_name'})
+        self.assertNotIn('members', response.data)
+        self.assertIsNone(response.data['admin_display_name'])
+
+    def test_unrelated_user_cannot_list_group_members(self):
+        group = Group.objects.create(name='Private group', admin=self.other)
+        stranger = User.objects.create_user(username='stranger', email='stranger@example.com', password='pw')
+        self.client.force_authenticate(user=stranger)
+
+        response = self.client.get(self.members_url(group))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_group_member_can_list_group_members(self):
+        group = Group.objects.create(name='Member group', admin=self.other)
+        Membership.objects.create(user=self.admin, group=group)
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.get(self.members_url(group))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual({member['id'] for member in response.data}, {self.admin.pk, self.other.pk})
+
+    def test_inactive_platform_admin_cannot_list_group_members(self):
+        group = Group.objects.create(name='Private group', admin=self.other)
+        self.admin.is_staff = True
+        self.admin.is_active = False
+        self.admin.save(update_fields=['is_staff', 'is_active'])
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.get(self.members_url(group))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_deleting_group_archives_group_and_subgroups(self):
         parent = Group.objects.create(name='Parent', admin=self.admin)

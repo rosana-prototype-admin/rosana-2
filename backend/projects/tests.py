@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from rest_framework import status
 from rest_framework.test import APITestCase
 from django.utils import timezone
@@ -5,7 +7,7 @@ from django.utils import timezone
 from accounts.models import Plan, PlanFeature, User, UserSubscription
 from geo.models import Jcode
 from focusareas.models import FocusArea, InterventionType
-from groups.models import Group, Membership
+from groups.models import Group, Membership, RosanaRole
 
 from .models import Opportunity, Project, Site, Strategy
 from .permissions import can_invite, can_manage_roles
@@ -213,6 +215,18 @@ class MembershipPermissionTests(OpportunityTestCase):
 
 
 class MembershipEndpointTests(OpportunityTestCase):
+    def setUp(self):
+        super().setUp()
+        self.plan = Plan.objects.create(code='opportunity-members', name='Opportunity members')
+        PlanFeature.objects.create(plan=self.plan, feature_code='analyze', enabled=True)
+        PlanFeature.objects.create(plan=self.plan, feature_code='view_existing', enabled=True)
+        self.subscription = UserSubscription.objects.create(
+            group=self.lead_agency,
+            plan=self.plan,
+            plan_code='basic',
+            starts_at=timezone.now() - timedelta(days=1),
+        )
+
     def members_url(self, opportunity=None):
         return f'/api/opportunities/{(opportunity or self.opportunity).pk}/members/'
 
@@ -261,6 +275,60 @@ class MembershipEndpointTests(OpportunityTestCase):
             self.members_url(), {'identifier': self.stranger.username, 'role': 'delegate'}
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_all_member_mutations_require_an_active_subscription(self):
+        self.subscription.status = 'paused'
+        self.subscription.save(update_fields=['status'])
+        self.client.force_authenticate(user=self.manager)
+
+        invite_response = self.client.post(
+            self.members_url(), {'identifier': self.stranger.username, 'role': 'delegate'}
+        )
+        group_invite_response = self.client.post(
+            self.invite_group_url(), {'group_id': self.lead_agency.pk}
+        )
+        role_response = self.client.patch(
+            self.member_detail_url(self.stakeholder), {'role': 'delegate'}
+        )
+        remove_response = self.client.delete(self.member_detail_url(self.delegate))
+
+        for response in (invite_response, group_invite_response, role_response, remove_response):
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('restricted access', invite_response.data['detail'])
+
+    def test_member_mutations_require_lead_agency_opportunity_permission(self):
+        member_manager = User.objects.create_user(
+            username='member-manager', email='member-manager@example.com', password='pw'
+        )
+        Membership.objects.create(
+            user=member_manager,
+            group=self.lead_agency,
+            rosana_role=RosanaRole.TECHNICAL_ADMIN,
+            permissions={'create_modify_opportunity': False},
+        )
+        self.opportunity.manager = member_manager
+        self.opportunity.save(update_fields=['manager', 'modified_at'])
+        self.client.force_authenticate(user=member_manager)
+
+        response = self.client.post(
+            self.members_url(), {'identifier': self.stranger.username, 'role': 'delegate'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('lead agency', response.data['detail'])
+
+    def test_platform_admin_without_membership_cannot_mutate_opportunity_members(self):
+        platform_admin = User.objects.create_user(
+            username='platform-admin', email='platform-admin@example.com', password='pw', is_staff=True
+        )
+        self.client.force_authenticate(user=platform_admin)
+
+        response = self.client.post(
+            self.members_url(), {'identifier': self.stranger.username, 'role': 'delegate'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(self.opportunity.delegates.filter(pk=self.stranger.pk).exists())
 
     def test_invite_nonexistent_user_fails(self):
         self.client.force_authenticate(user=self.manager)

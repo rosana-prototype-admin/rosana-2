@@ -19,12 +19,14 @@ from .permissions import (
     default_group_permissions,
     has_group_permission,
     has_group_feature,
+    can_view_group_members,
 )
 from .serializers import (
     GroupInviteSerializer,
     GroupJcodeUpdateSerializer,
     GroupJoinRequestSerializer,
     GroupMemberSerializer,
+    GroupDiscoverySerializer,
     GroupSerializer,
     MembershipSerializer,
     SetAdminSerializer,
@@ -67,6 +69,18 @@ class GroupViewSet(viewsets.ModelViewSet):
     queryset = Group.objects.select_related('parent', 'admin').prefetch_related('jcodes__country_code')
     serializer_class = GroupSerializer
     permission_classes = [permissions.IsAuthenticated, GroupAccessPermission]
+
+    def get_serializer_class(self):
+        # Group search is intentionally a discovery endpoint. The richer
+        # serializer is reserved for a user's own groups and authorized detail
+        # requests.
+        if self.action == 'list':
+            return GroupDiscoverySerializer
+        if self.action == 'retrieve':
+            group = self.get_queryset().filter(pk=self.kwargs.get('pk')).first()
+            if group is None or not can_view_group_members(self.request.user, group):
+                return GroupDiscoverySerializer
+        return GroupSerializer
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -121,10 +135,9 @@ class GroupViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='members')
     def members(self, request, pk=None):
-        # Any authenticated user may read (GroupAccessPermission allows GET
-        # through for everyone) -- adding a member is no longer a direct
-        # write here, see `invite` below.
         group = self.get_object()
+        if not can_view_group_members(request.user, group):
+            raise PermissionDenied("You do not have permission to view this group's members.")
         return Response(GroupMemberSerializer(_group_members(group), many=True).data)
 
     @action(detail=False, methods=['get'], url_path='permission-definitions')
