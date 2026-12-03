@@ -44,7 +44,15 @@ def is_platform_admin(user):
 
 
 def top_level_group(group):
-    """Return the billing organization at the top of a group tree."""
+    """Return the explicit billing organization for a group."""
+    if group is None:
+        return None
+    billing_organization = getattr(group, 'billing_organization', None)
+    if billing_organization is not None:
+        return billing_organization
+
+    # Compatibility fallback for objects created before the Phase 1 migration
+    # or lightweight test doubles that do not expose the new relationship.
     while group is not None and group.parent_id is not None:
         group = group.parent
     return group

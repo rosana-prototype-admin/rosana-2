@@ -25,12 +25,14 @@ export async function deactivateCurrentAccount(payload) {
   return data
 }
 
-// Directory search for finding users to invite. `q` and/or `jcode` may be
-// omitted, but at least one is required for the backend to return results.
-export async function searchUsers({ q, jcode } = {}) {
+// Directory search for finding users to invite. Regular users must provide a
+// group, opportunity, or shared-jurisdiction scope.
+export async function searchUsers({ q, jcode, groupId, opportunityId } = {}) {
   const params = {}
   if (q) params.q = q
   if (jcode) params.jcode = jcode
+  if (groupId) params.group_id = groupId
+  if (opportunityId) params.opportunity_id = opportunityId
   const { data } = await client.get('/auth/users/', { params })
   return data
 }

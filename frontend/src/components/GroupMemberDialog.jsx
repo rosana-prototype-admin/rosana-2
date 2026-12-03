@@ -20,10 +20,13 @@ export default function GroupMemberDialog({
   initialRosanaRole = 'commenter',
   initialRole = '',
   initialPermissions = {},
+  permissionEntitlements = {},
+  effectivePermissions = {},
   permissionDefinitions = [],
   showPermissions = false,
   canEditRosanaRole = false,
   permissionsLocked = false,
+  groupId,
   isBusy = false,
   error,
   onSubmit,
@@ -94,6 +97,7 @@ export default function GroupMemberDialog({
               value={query}
               onChange={handleQueryChange}
               onSelectUser={setSelectedUser}
+              groupId={groupId}
               placeholder="Start typing to search…"
               autoFocus
             />
@@ -140,17 +144,29 @@ export default function GroupMemberDialog({
               <div key={category} className="permission-group">
                 <strong>{category}</strong>
                 {definitions.map((definition) => (
-                  <label key={definition.code} className="permission-option">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(permissions[definition.code])}
-                      onChange={(event) => setPermissions((current) => ({
-                        ...current,
-                        [definition.code]: event.target.checked,
-                      }))}
-                    />
-                    {definition.label}
-                  </label>
+                  <div key={definition.code}>
+                    <label className="permission-option">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(permissions[definition.code])}
+                        onChange={(event) => setPermissions((current) => ({
+                          ...current,
+                          [definition.code]: event.target.checked,
+                        }))}
+                      />
+                      {definition.label}
+                    </label>
+                    {permissions[definition.code] && permissionEntitlements[definition.code] === false && (
+                      <span className="text-sm">
+                        Assigned, but unavailable under the current subscription plan.
+                      </span>
+                    )}
+                    {permissions[definition.code] && effectivePermissions[definition.code] === false && permissionEntitlements[definition.code] !== false && (
+                      <span className="text-sm">
+                        Assigned, but not currently effective for this user.
+                      </span>
+                    )}
+                  </div>
                 ))}
               </div>
             ))}

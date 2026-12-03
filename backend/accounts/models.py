@@ -33,6 +33,12 @@ class SubscriptionAcquisition(models.TextChoices):
     NEGOTIATED = 'negotiated', 'Negotiated enterprise contract'
 
 
+class SeatAssignmentPolicy(models.TextChoices):
+    SINGLE_USER = 'single_user', 'Single user'
+    SELF_REGISTRATION = 'self_registration', 'Self-registration'
+    TECHNICAL_ADMIN_APPROVAL = 'technical_admin_approval', 'Technical Admin approval required'
+
+
 class SubscriptionSeatType(models.TextChoices):
     TECHNICAL_USER = 'technical_user', 'Technical User'
     TECHNICAL_ADMIN = 'technical_admin', 'Technical Admin'
@@ -138,13 +144,23 @@ class User(AbstractUser):
 
 
 class Plan(models.Model):
-    """A configurable Rosana plan; entitlements will be attached later."""
+    """A configurable Rosana plan and its commercial enrollment policies."""
 
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
     self_service_visible = models.BooleanField(default=True)
-    enterprise_available = models.BooleanField(default=True)
+    supports_enterprise_contract = models.BooleanField(default=True)
+    technical_user_seat_policy = models.CharField(
+        max_length=32,
+        choices=SeatAssignmentPolicy.choices,
+        default=SeatAssignmentPolicy.TECHNICAL_ADMIN_APPROVAL,
+    )
+    commenter_seat_policy = models.CharField(
+        max_length=32,
+        choices=SeatAssignmentPolicy.choices,
+        default=SeatAssignmentPolicy.SELF_REGISTRATION,
+    )
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -208,8 +224,8 @@ class UserSubscription(models.Model):
     def clean(self):
         from django.core.exceptions import ValidationError
 
-        if self.group_id and self.group.parent_id:
-            raise ValidationError({'group': 'A subscription must belong to a top-level organization group.'})
+        if self.group_id and not self.group.is_billing_organization:
+            raise ValidationError({'group': 'A subscription must belong to its billing organization.'})
 
     def __str__(self):
         return f'{self.group.name}: {self.plan_code} ({self.status})'
@@ -237,8 +253,8 @@ class Contract(models.Model):
     def clean(self):
         from django.core.exceptions import ValidationError
 
-        if self.group_id and self.group.parent_id:
-            raise ValidationError({'group': 'A contract must belong to a top-level organization group.'})
+        if self.group_id and not self.group.is_billing_organization:
+            raise ValidationError({'group': 'A contract must belong to its billing organization.'})
         if self.subscription_id and self.subscription.group_id != self.group_id:
             raise ValidationError({'subscription': 'The contract subscription must belong to the same organization group.'})
 

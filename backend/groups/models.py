@@ -34,6 +34,14 @@ class Group(models.Model):
         blank=True,
         related_name='subgroups',
     )
+    billing_organization = models.ForeignKey(
+        'self',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='billing_units',
+        help_text='The organization that owns billing and subscription access for this group.',
+    )
     admin = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -65,6 +73,45 @@ class Group(models.Model):
         # the API path enforces the same check explicitly in GroupSerializer.validate().
         if self.parent_id is not None and group_creates_cycle(self.pk, self.parent):
             raise ValidationError({'parent': 'A group cannot be its own ancestor.'})
+        if self.billing_organization_id is not None:
+            billing_organization = self.billing_organization
+            if billing_organization.parent_id is not None:
+                raise ValidationError(
+                    {'billing_organization': 'The billing organization must be a top-level group.'}
+                )
+            if self.parent_id is None and self.pk and self.billing_organization_id != self.pk:
+                raise ValidationError(
+                    {'billing_organization': 'A top-level group must be its own billing organization.'}
+                )
+
+    @property
+    def is_billing_organization(self):
+        return self.billing_organization_id == self.pk
+
+    def save(self, *args, **kwargs):
+        # Keep the relationship explicit for every group while preserving the
+        # current behavior that a group's billing context follows its parent.
+        previous_billing_organization_id = self.billing_organization_id
+        if self.parent_id is not None:
+            parent_billing_organization_id = Group.objects.filter(
+                pk=self.parent_id,
+            ).values_list('billing_organization_id', flat=True).first()
+            self.billing_organization_id = parent_billing_organization_id or self.parent_id
+        elif self.pk is not None:
+            self.billing_organization_id = self.pk
+
+        if (
+            kwargs.get('update_fields') is not None
+            and self.billing_organization_id != previous_billing_organization_id
+        ):
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'billing_organization'}
+
+        super().save(*args, **kwargs)
+
+        # A new root group cannot point to itself until its primary key exists.
+        if self.parent_id is None and self.billing_organization_id != self.pk:
+            type(self).objects.filter(pk=self.pk).update(billing_organization_id=self.pk)
+            self.billing_organization_id = self.pk
 
     def descendant_group_ids(self):
         """This group's id plus every subgroup id, walked level-by-level (no recursive SQL)."""

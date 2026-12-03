@@ -10,7 +10,7 @@ from .email import send_verification_email
 from .audit import record_admin_event
 from groups.models import Group
 
-from .models import AuditEvent, Contract, SubscriptionSeat, User, UserSubscription
+from .models import AuditEvent, Contract, Plan, SubscriptionSeat, User, UserSubscription
 from .password_reset import send_password_reset_email
 from .permissions import IsPlatformAdmin
 from .serializers import (
@@ -112,13 +112,27 @@ class AdminGroupListView(generics.ListAPIView):
         return queryset.filter(name__icontains=query) if query else queryset
 
 
+class AdminPlanListView(generics.ListAPIView):
+    """Return the active plan catalog for platform administration."""
+
+    permission_classes = [IsPlatformAdmin]
+
+    def list(self, request, *args, **kwargs):
+        plans = Plan.objects.filter(active=True).values(
+            'id', 'code', 'name', 'description', 'self_service_visible',
+            'supports_enterprise_contract', 'technical_user_seat_policy',
+            'commenter_seat_policy',
+        )
+        return Response(list(plans))
+
+
 class AdminGroupSubscriptionView(generics.RetrieveUpdateAPIView):
     serializer_class = AdminSubscriptionSerializer
     permission_classes = [IsPlatformAdmin]
 
     def get_group(self):
         group = get_object_or_404(Group, pk=self.kwargs['group_pk'])
-        if group.parent_id is not None:
+        if not group.is_billing_organization:
             raise serializers.ValidationError(
                 {'detail': 'Subscriptions must be managed on a top-level organization group.'}
             )
@@ -170,7 +184,7 @@ class AdminGroupContractListCreateView(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         group = get_object_or_404(Group, pk=self.kwargs['group_pk'])
-        if group.parent_id is not None:
+        if not group.is_billing_organization:
             raise serializers.ValidationError(
                 {'detail': 'Contracts must be managed on a top-level organization group.'}
             )
@@ -211,7 +225,7 @@ class AdminGroupSeatListCreateView(generics.ListCreateAPIView):
 
     def get_subscription(self):
         group = get_object_or_404(Group, pk=self.kwargs['group_pk'])
-        if group.parent_id is not None:
+        if not group.is_billing_organization:
             raise serializers.ValidationError(
                 {'detail': 'Seats must be managed on a top-level organization group.'}
             )

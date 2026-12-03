@@ -236,6 +236,7 @@ export default function OpportunityMembersPage() {
       <MemberDialog
         isOpen={isInviteOpen}
         mode="invite"
+        opportunityId={id}
         isBusy={isSubmitting}
         error={dialogError}
         onSubmit={handleInvite}

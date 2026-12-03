@@ -1,4 +1,5 @@
 from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
 from datetime import timedelta
 
 from django.utils import timezone
@@ -27,6 +28,40 @@ class GroupsTestCase(APITestCase):
 
 
 class GroupCrudTests(GroupsTestCase):
+    def test_groups_have_explicit_billing_organization(self):
+        organization = Group.objects.create(name='Organization', admin=self.admin)
+        child = Group.objects.create(name='Department', parent=organization, admin=self.admin)
+
+        organization.refresh_from_db()
+        child.refresh_from_db()
+        self.assertEqual(organization.billing_organization_id, organization.pk)
+        self.assertEqual(child.billing_organization_id, organization.pk)
+        self.assertTrue(organization.is_billing_organization)
+        self.assertFalse(child.is_billing_organization)
+
+    def test_reparenting_updates_explicit_billing_organization(self):
+        first = Group.objects.create(name='First organization', admin=self.admin)
+        second = Group.objects.create(name='Second organization', admin=self.other)
+        child = Group.objects.create(name='Department', parent=first, admin=self.admin)
+
+        child.parent = second
+        child.save()
+        child.refresh_from_db()
+
+        self.assertEqual(child.billing_organization_id, second.pk)
+
+    def test_subscription_cannot_be_attached_to_a_child_group(self):
+        organization = Group.objects.create(name='Organization', admin=self.admin)
+        child = Group.objects.create(name='Department', parent=organization, admin=self.admin)
+        subscription = UserSubscription(
+            group=child,
+            plan_code='basic',
+            starts_at=timezone.now(),
+        )
+
+        with self.assertRaises(ValidationError):
+            subscription.full_clean()
+
     def test_mine_lists_only_groups_the_user_belongs_to_with_role(self):
         admin_group = Group.objects.create(name='Admin group', admin=self.admin)
         member_group = Group.objects.create(name='Member group', admin=self.other)
@@ -312,6 +347,22 @@ class SubscribedGroupEntitlementTests(GroupsTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_member_response_distinguishes_assigned_and_plan_disabled_permissions(self):
+        target = User.objects.create_user(username='target', email='target@example.com', password='pw')
+        Membership.objects.create(
+            user=target,
+            group=self.group,
+            rosana_role=RosanaRole.TECHNICAL_ADMIN,
+            permissions={'create_modify_opportunity': True},
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(f'/api/groups/{self.group.pk}/members/')
+        target_data = next(member for member in response.data if member['username'] == 'target')
+
+        self.assertTrue(target_data['permissions']['create_modify_opportunity'])
+        self.assertFalse(target_data['permission_entitlements']['create_modify_opportunity'])
+        self.assertFalse(target_data['effective_permissions']['create_modify_opportunity'])
+
     def test_technical_admin_with_delegated_permission_can_edit_member(self):
         Membership.objects.create(
             user=self.other,
@@ -536,6 +587,8 @@ class MembershipTests(GroupsTestCase):
         self.assertTrue(all(by_username['admin']['permissions'].values()))
         self.assertFalse(by_username['other']['permissions_locked'])
         self.assertTrue(by_username['other']['permissions']['add_new_user'])
+        self.assertTrue(by_username['other']['permission_entitlements']['add_new_user'])
+        self.assertTrue(by_username['other']['effective_permissions']['add_new_user'])
 
     def test_non_admin_cannot_update_member_roles(self):
         group = Group.objects.create(name='Agency', admin=self.other)

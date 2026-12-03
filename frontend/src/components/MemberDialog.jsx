@@ -14,6 +14,7 @@ export default function MemberDialog({
   mode,
   memberLabel,
   initialRole = 'stakeholder',
+  opportunityId,
   isBusy = false,
   error,
   onSubmit,
@@ -70,6 +71,7 @@ export default function MemberDialog({
             <UserSearchField
               value={identifier}
               onChange={setIdentifier}
+              opportunityId={opportunityId}
               placeholder="Start typing to search…"
               autoFocus
             />

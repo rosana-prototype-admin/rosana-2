@@ -30,6 +30,7 @@ class UserAdmin(DjangoUserAdmin):
         'is_staff',
     )
     list_filter = DjangoUserAdmin.list_filter + ('subscription_type',)
+    readonly_fields = ('subscription_type',)
 
     def save_model(self, request, obj, form, change):
         if change:
@@ -54,8 +55,11 @@ class UserSubscriptionAdmin(admin.ModelAdmin):
 
 @admin.register(Plan)
 class PlanAdmin(admin.ModelAdmin):
-    list_display = ('code', 'name', 'self_service_visible', 'enterprise_available', 'active')
-    list_filter = ('self_service_visible', 'enterprise_available', 'active')
+    list_display = (
+        'code', 'name', 'self_service_visible', 'supports_enterprise_contract',
+        'technical_user_seat_policy', 'commenter_seat_policy', 'active',
+    )
+    list_filter = ('self_service_visible', 'supports_enterprise_contract', 'active')
     search_fields = ('code', 'name')
 
 

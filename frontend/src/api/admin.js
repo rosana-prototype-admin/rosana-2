@@ -25,6 +25,11 @@ export async function listAdminGroups(params = {}) {
   return data
 }
 
+export async function listAdminPlans() {
+  const { data } = await client.get('/auth/admin/plans/')
+  return data
+}
+
 export async function getAdminGroupSubscription(groupId) {
   const { data } = await client.get(`/auth/admin/groups/${groupId}/subscription/`)
   return data

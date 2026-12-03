@@ -232,7 +232,7 @@ class AdminGroupSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Group
-        fields = ['id', 'name', 'parent', 'admin', 'members', 'member_count', 'subscription']
+        fields = ['id', 'name', 'parent', 'billing_organization', 'admin', 'members', 'member_count', 'subscription']
 
     def get_members(self, obj):
         return UserSearchResultSerializer(obj.effective_members(), many=True).data

@@ -17,6 +17,8 @@ from .permissions import (
     GroupAccessPermission,
     all_group_permissions,
     default_group_permissions,
+    effective_group_permissions,
+    group_permission_entitlements,
     has_group_permission,
     has_group_feature,
     can_view_group_members,
@@ -35,7 +37,10 @@ from .serializers import (
 
 def _group_members(group):
     """Flatten group members with system and organizational roles separated."""
+    permission_entitlements = group_permission_entitlements(group)
+
     def _entry(user, group_admin_status, rosana_role='commenter', organizational_roles=None, permissions=None, permissions_locked=False):
+        assigned_permissions = permissions if permissions is not None else default_group_permissions()
         return {
             'id': user.id,
             'username': user.username,
@@ -45,7 +50,9 @@ def _group_members(group):
             'group_admin_status': group_admin_status,
             'rosana_role': rosana_role,
             'organizational_roles': organizational_roles or [],
-            'permissions': permissions if permissions is not None else default_group_permissions(),
+            'permissions': assigned_permissions,
+            'permission_entitlements': permission_entitlements,
+            'effective_permissions': effective_group_permissions(user, group, assigned_permissions),
             'permissions_locked': permissions_locked,
         }
 

@@ -142,6 +142,41 @@ def all_group_permissions():
     return {code: True for code in GROUP_PERMISSION_CODES}
 
 
+def group_permission_entitlements(group):
+    """Return subscription availability for each stored group permission.
+
+    This is deliberately separate from assigned permissions and from
+    ``has_group_permission``.  It gives clients enough information to explain
+    when a permission is stored but currently unavailable under the plan.
+    """
+    from accounts.entitlements import AccessState, plan_feature_enabled, subscription_access_state, subscription_for_group
+
+    subscription = subscription_for_group(group)
+    if subscription is None:
+        # Legacy groups without a subscription remain in compatibility mode.
+        return {code: True for code in GROUP_PERMISSION_CODES}
+    if subscription_access_state(subscription) != AccessState.ACTIVE:
+        return {code: False for code in GROUP_PERMISSION_CODES}
+    return {
+        code: plan_feature_enabled(subscription, feature_code)
+        for code, feature_code in GROUP_PERMISSION_FEATURES.items()
+    }
+
+
+def effective_group_permissions(user, group, assigned_permissions=None):
+    """Return the permissions that are effective for ``user`` right now."""
+    assigned = assigned_permissions
+    if assigned is None:
+        assigned = all_group_permissions() if is_admin(user, group) else {}
+        if assigned == {}:
+            membership = group.memberships.filter(user_id=user.pk).only('permissions').first()
+            assigned = membership.permissions if membership else assigned
+    return {
+        code: bool(assigned.get(code, False)) and has_group_permission(user, group, code)
+        for code in GROUP_PERMISSION_CODES
+    }
+
+
 def normalize_group_permissions(value):
     if value is None:
         return default_group_permissions()

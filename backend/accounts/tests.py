@@ -376,7 +376,14 @@ class UserSearchTests(APITestCase):
         )
         alice_group = Group.objects.create(name='Alice Group', admin=self.alice)
         alice_group.jcodes.add(self.jcode)
+        Membership.objects.create(
+            group=alice_group,
+            user=self.searcher,
+            permissions={'add_new_user': True},
+        )
+        self.alice_group = alice_group
         bob_group = Group.objects.create(name='Bob Group', admin=self.bob)
+        self.bob_group = bob_group
         bob_group.jcodes.add(self.other_jcode)
 
         self.client.force_authenticate(user=self.searcher)
@@ -392,27 +399,34 @@ class UserSearchTests(APITestCase):
         self.assertEqual(response.data, [])
 
     def test_query_below_minimum_length_returns_empty(self):
-        response = self.client.get(reverse('user-search'), {'q': 'a'})
+        response = self.client.get(reverse('user-search'), {'q': 'a', 'group_id': self.alice_group.pk})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_unscoped_query_returns_empty_for_regular_users(self):
+        response = self.client.get(reverse('user-search'), {'q': 'alice'})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data, [])
 
     def test_query_matches_username(self):
-        response = self.client.get(reverse('user-search'), {'q': 'alic'})
+        response = self.client.get(reverse('user-search'), {'q': 'alic', 'group_id': self.alice_group.pk})
         usernames = [row['username'] for row in response.data]
         self.assertEqual(usernames, ['alice'])
 
     def test_query_matches_email_case_insensitively(self):
-        response = self.client.get(reverse('user-search'), {'q': 'ALICE@EXAMPLE'})
+        response = self.client.get(
+            reverse('user-search'), {'q': 'ALICE@EXAMPLE', 'group_id': self.alice_group.pk}
+        )
         usernames = [row['username'] for row in response.data]
         self.assertEqual(usernames, ['alice'])
 
     def test_query_matches_last_name(self):
-        response = self.client.get(reverse('user-search'), {'q': 'Baker'})
+        response = self.client.get(reverse('user-search'), {'q': 'Baker', 'group_id': self.alice_group.pk})
         usernames = [row['username'] for row in response.data]
         self.assertEqual(usernames, ['bob'])
 
     def test_sensitive_fields_are_not_exposed(self):
-        response = self.client.get(reverse('user-search'), {'q': 'alice'})
+        response = self.client.get(reverse('user-search'), {'q': 'alice', 'group_id': self.alice_group.pk})
         self.assertNotIn('subscription_type', response.data[0])
         self.assertNotIn('jcodes', response.data[0])
         self.assertNotIn('company', response.data[0])
@@ -429,6 +443,28 @@ class UserSearchTests(APITestCase):
         response = self.client.get(reverse('user-search'), {'jcode': self.jcode.id, 'q': 'alice'})
         usernames = [row['username'] for row in response.data]
         self.assertEqual(usernames, ['alice'])
+
+    def test_unrelated_group_scope_is_rejected(self):
+        response = self.client.get(
+            reverse('user-search'), {'q': 'bob', 'group_id': self.bob_group.pk}
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_inactive_users_are_not_searchable(self):
+        self.alice.is_active = False
+        self.alice.save(update_fields=['is_active'])
+        response = self.client.get(
+            reverse('user-search'), {'q': 'alice', 'group_id': self.alice_group.pk}
+        )
+        self.assertEqual(response.data, [])
+
+    def test_platform_admin_can_search_without_scope(self):
+        platform_admin = User.objects.create_user(
+            username='platform-admin', email='platform-admin@example.com', password='pw', is_staff=True,
+        )
+        self.client.force_authenticate(user=platform_admin)
+        response = self.client.get(reverse('user-search'), {'q': 'alice'})
+        self.assertEqual([row['username'] for row in response.data], ['alice'])
 
     def test_unknown_jcode_returns_empty(self):
         response = self.client.get(reverse('user-search'), {'jcode': 'US9999999999'})
@@ -453,6 +489,58 @@ class AdminUserManagementTests(APITestCase):
         self.client.force_authenticate(user=self.user)
         response = self.client.get(reverse('admin-user-list'))
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_inactive_staff_cannot_access_platform_administration(self):
+        self.admin.is_active = False
+        self.admin.save(update_fields=['is_active'])
+        self.client.force_authenticate(user=self.admin)
+
+        self.assertEqual(
+            self.client.get(reverse('admin-user-list')).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(reverse('admin-group-list')).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse('admin-group-subscription', args=[self.company.pk])
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_can_read_active_plan_catalog(self):
+        inactive_plan = Plan.objects.create(
+            code='retired', name='Retired', active=False,
+        )
+        active_plan = Plan.objects.create(
+            code='enterprise',
+            name='Enterprise',
+            description='Negotiated organization plan',
+            supports_enterprise_contract=True,
+            technical_user_seat_policy='technical_admin_approval',
+            commenter_seat_policy='self_registration',
+        )
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.get(reverse('admin-plan-list'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn(
+            {
+                'id': active_plan.pk,
+                'code': 'enterprise',
+                'name': 'Enterprise',
+                'description': 'Negotiated organization plan',
+                'self_service_visible': True,
+                'supports_enterprise_contract': True,
+                'technical_user_seat_policy': 'technical_admin_approval',
+                'commenter_seat_policy': 'self_registration',
+            },
+            response.data,
+        )
+        self.assertNotIn(inactive_plan.pk, {plan['id'] for plan in response.data})
 
     def test_staff_can_list_and_filter_users(self):
         self.client.force_authenticate(user=self.admin)

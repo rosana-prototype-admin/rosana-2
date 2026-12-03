@@ -548,6 +548,7 @@ export default function GroupEditorPage() {
                   <th scope="col">Category</th>
                   <th scope="col">Permission</th>
                   <th scope="col">Assigned</th>
+                  <th scope="col">Effective</th>
                 </tr>
               </thead>
               <tbody>
@@ -556,6 +557,7 @@ export default function GroupEditorPage() {
                     <td>{permission.category}</td>
                     <td>{permission.label}</td>
                     <td>{currentMember.permissions?.[permission.code] ? 'Yes' : 'No'}</td>
+                    <td>{currentMember.effective_permissions?.[permission.code] ? 'Yes' : 'No'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -599,10 +601,13 @@ export default function GroupEditorPage() {
       {!isNew && <GroupMemberDialog
         isOpen={isMemberDialogOpen}
         mode={memberDialogMode}
+        groupId={id}
         memberLabel={selectedMember ? memberLabel(selectedMember) : ''}
         initialRosanaRole={memberDialogMode === 'edit' ? (selectedMember?.rosana_role ?? 'commenter') : 'commenter'}
         initialRole={memberDialogMode === 'edit' ? (selectedMember?.organizational_roles[0] ?? '') : ''}
         initialPermissions={memberDialogMode === 'edit' ? (selectedMember?.permissions ?? blankPermissions) : blankPermissions}
+        permissionEntitlements={selectedMember?.permission_entitlements ?? {}}
+        effectivePermissions={selectedMember?.effective_permissions ?? {}}
         permissionDefinitions={permissionDefinitions}
         showPermissions={canEditPermissions}
         canEditRosanaRole={canManage}

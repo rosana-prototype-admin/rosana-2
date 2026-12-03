@@ -8,16 +8,14 @@ from rest_framework.views import APIView
 from groups.models import Group, Membership, RosanaRole
 
 from .audit import record_admin_event
-from .entitlements import can_change_billing, can_manage_seats, can_view_billing
+from .entitlements import can_change_billing, can_manage_seats, can_view_billing, top_level_group
 from .models import Plan, SubscriptionSeat, UserSubscription
 from .serializers import AdminSubscriptionSeatSerializer, OrganizationSubscriptionSerializer, UserSearchResultSerializer
 
 
 def organization_for_request(request, group_pk):
     group = get_object_or_404(Group, pk=group_pk)
-    organization = group
-    while organization.parent_id is not None:
-        organization = organization.parent
+    organization = top_level_group(group)
     is_member = organization.effective_members().filter(pk=request.user.pk).exists()
     if not can_view_billing(request.user, organization) and not is_member:
         raise PermissionDenied('You do not have permission to view this organization subscription.')
@@ -31,7 +29,8 @@ class OrganizationSubscriptionView(APIView):
         group = organization_for_request(request, group_pk)
         subscription = group.subscriptions.select_related('plan').order_by('-starts_at', '-created_at').first()
         plans = Plan.objects.filter(active=True, self_service_visible=True).values(
-            'id', 'code', 'name', 'description'
+            'id', 'code', 'name', 'description', 'supports_enterprise_contract',
+            'technical_user_seat_policy', 'commenter_seat_policy',
         )
         return Response({
             'organization': {'id': group.id, 'name': group.name},

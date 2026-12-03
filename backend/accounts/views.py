@@ -1,15 +1,18 @@
 from django.db.models import Q
 from django.contrib.auth.tokens import default_token_generator
+from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_str
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import generics, permissions, serializers, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from groups.models import Group
+from groups.permissions import has_group_permission
 from accounts.audit import record_admin_event
 from .email import send_verification_email
 from .entitlements import can_use_feature, entitlement_context, is_platform_admin
@@ -272,15 +275,21 @@ class DeactivateAccountView(APIView):
 
 class UserSearchView(generics.ListAPIView):
     """
-    Directory search for finding users to invite: GET /api/auth/users/?q=&jcode=
+    Scoped directory search for finding users to invite.
+
+    Regular users must provide one of ``group_id``, ``opportunity_id``, or a
+    jurisdiction they share with an organization. Platform administrators may
+    search the directory without a scope.
 
     - `q` matches (case-insensitive, partial) against username, email, first
       or last name. Requires at least MIN_QUERY_LENGTH characters.
-    - `jcode` filters to users affiliated with a group that has that Jcode
-      assigned (Jcode's primary key is the Census place code string, e.g.
-      "US1900000000", not an integer). Naturally bounded (a jurisdiction's
-      user list is small), so it's allowed on its own.
-    - Neither param -> empty result, not the full user directory.
+    - `group_id` is used by group administrators/delegated managers inviting a
+      user to that group.
+    - `opportunity_id` is used by an opportunity manager inviting a member.
+    - `jcode` is limited to jurisdictions shared by the requester and another
+      organization. Jcode's primary key is the Census place code string, e.g.
+      "US1900000000", not an integer.
+    - No scope -> empty result for regular users, never the full directory.
     """
 
     serializer_class = UserSearchResultSerializer
@@ -291,11 +300,50 @@ class UserSearchView(generics.ListAPIView):
     def get_queryset(self):
         query = self.request.query_params.get('q', '').strip()
         jcode = self.request.query_params.get('jcode', '').strip()
+        group_id = self.request.query_params.get('group_id', '').strip()
+        opportunity_id = self.request.query_params.get('opportunity_id', '').strip()
 
         if not query and not jcode:
             return User.objects.none()
 
-        queryset = User.objects.all()
+        user = self.request.user
+        if group_id and opportunity_id:
+            raise PermissionDenied('Search must target either a group or an opportunity, not both.')
+
+        queryset = User.objects.filter(is_active=True).exclude(pk=user.pk)
+
+        if is_platform_admin(user) and not group_id and not opportunity_id and not jcode:
+            pass
+        elif group_id:
+            group = get_object_or_404(Group, pk=group_id, archived_at__isnull=True)
+            if not has_group_permission(user, group, 'add_new_user'):
+                raise PermissionDenied('You do not have permission to invite users to this group.')
+        elif opportunity_id:
+            from projects.models import Opportunity
+            from projects.permissions import can_invite, enforce_opportunity_membership_write_access
+
+            opportunity = get_object_or_404(
+                Opportunity.objects.visible_to(user).select_related('lead_agency', 'manager'),
+                pk=opportunity_id,
+            )
+            enforce_opportunity_membership_write_access(
+                user,
+                opportunity,
+                can_invite(user, opportunity),
+                'invite members to this opportunity',
+            )
+        elif is_platform_admin(user):
+            pass
+        elif jcode:
+            shared_jurisdiction = Group.objects.filter(
+                Q(admin_id=user.pk) | Q(memberships__user_id=user.pk),
+                archived_at__isnull=True,
+                jcodes__id=jcode,
+            ).exists()
+            if not shared_jurisdiction:
+                return User.objects.none()
+        else:
+            return User.objects.none()
 
         if jcode:
             queryset = queryset.filter(

@@ -6,12 +6,12 @@ import {
   getAdminGroupSubscription,
   listAdminGroupContracts,
   listAdminGroups,
+  listAdminPlans,
   listAdminGroupSeats,
   updateAdminGroupSubscription,
 } from '../api/admin'
 import './AdminGroupsPage.css'
 
-const PLANS = [['none', 'None'], ['basic', 'Basic'], ['premium', 'Premium'], ['crossroads', 'Crossroads'], ['borough', 'Borough'], ['ville', 'Ville'], ['shire', 'Shire'], ['provincia', 'Provincia'], ['comarca', 'Comarca'], ['metro', 'Metro'], ['commonwealth', 'Commonwealth'], ['republic', 'Republic']]
 const SUBSCRIPTION_STATUSES = [['trialing', 'Trialing'], ['active', 'Active'], ['paused', 'Paused'], ['past_due', 'Past due'], ['canceled', 'Canceled'], ['expired', 'Expired']]
 const CONTRACT_STATUSES = [['draft', 'Draft'], ['pending', 'Pending'], ['active', 'Active'], ['expired', 'Expired'], ['terminated', 'Terminated']]
 
@@ -38,6 +38,7 @@ function requestError(error, fallback) {
 
 export default function AdminGroupsPage() {
   const [groups, setGroups] = useState([])
+  const [plans, setPlans] = useState([])
   const [selectedId, setSelectedId] = useState(null)
   const [subscription, setSubscription] = useState(null)
   const [contracts, setContracts] = useState([])
@@ -46,12 +47,13 @@ export default function AdminGroupsPage() {
   const [message, setMessage] = useState('')
 
   useEffect(() => {
-    listAdminGroups().then((data) => {
+    Promise.all([listAdminGroups(), listAdminPlans()]).then(([data, planData]) => {
       // Subgroups belong to their top-level organization's subscription and
       // cannot have independent subscription records.
       const organizationGroups = data.filter((item) => item.parent === null)
       setGroups(organizationGroups)
       if (organizationGroups.length) setSelectedId(organizationGroups[0].id)
+      setPlans(planData)
     }).catch(() => setError('Unable to load groups.'))
   }, [])
 
@@ -131,7 +133,7 @@ export default function AdminGroupsPage() {
           <form onSubmit={saveSubscription}>
             <h3>Subscription</h3>
             <div className="admin-company-fields">
-              <label>Plan<select name="plan_code" defaultValue={subscription.plan_code}>{PLANS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label>Plan<select name="plan_code" defaultValue={subscription.plan_code}>{plans.map((plan) => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
               <label>Status<select name="status" defaultValue={subscription.status}>{SUBSCRIPTION_STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label>Seats<input name="seat_limit" type="number" min="0" defaultValue={subscription.seat_limit} /></label>
               <label>Starts<input name="starts_at" type="datetime-local" defaultValue={dateValue(subscription.starts_at)} /></label>

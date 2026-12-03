@@ -39,7 +39,7 @@ export default function LoginPage() {
   return (
     <main className="auth-page">
       <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <h1>Rosana</h1>
+        <h1>Rosåna</h1>
         <p className="auth-subtitle">Sign in to continue</p>
 
         {error && (

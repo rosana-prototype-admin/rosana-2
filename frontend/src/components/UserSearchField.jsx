@@ -15,7 +15,15 @@ const DEBOUNCE_MS = 300
  * that takes user_id rather than a username/email identifier) can pass the
  * optional onSelectUser, fired only when a suggestion is clicked.
  */
-export default function UserSearchField({ value, onChange, onSelectUser, placeholder, autoFocus }) {
+export default function UserSearchField({
+  value,
+  onChange,
+  onSelectUser,
+  placeholder,
+  autoFocus,
+  groupId,
+  opportunityId,
+}) {
   const [results, setResults] = useState([])
   const [isOpen, setIsOpen] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
@@ -35,7 +43,7 @@ export default function UserSearchField({ value, onChange, onSelectUser, placeho
       setIsSearching(true)
       timeoutId = setTimeout(async () => {
         try {
-          const data = await searchUsers({ q: query })
+          const data = await searchUsers({ q: query, groupId, opportunityId })
           if (!cancelled) setResults(data)
         } catch {
           if (!cancelled) setResults([])
@@ -51,7 +59,7 @@ export default function UserSearchField({ value, onChange, onSelectUser, placeho
       cancelled = true
       clearTimeout(timeoutId)
     }
-  }, [value])
+  }, [value, groupId, opportunityId])
 
   function handleSelect(user) {
     onChange(user.username)

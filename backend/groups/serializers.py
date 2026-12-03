@@ -189,6 +189,8 @@ class GroupMemberSerializer(serializers.Serializer):
     rosana_role = serializers.ChoiceField(choices=RosanaRole.choices)
     organizational_roles = serializers.ListField(child=serializers.CharField(), default=list)
     permissions = serializers.JSONField()
+    permission_entitlements = serializers.JSONField()
+    effective_permissions = serializers.JSONField()
     permissions_locked = serializers.BooleanField(default=False)
 
 
