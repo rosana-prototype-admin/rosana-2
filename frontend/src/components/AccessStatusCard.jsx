@@ -19,14 +19,19 @@ const ACCESS_LABELS = {
 
 function accessTone(entitlement) {
   if (entitlement.access_state !== 'active') return 'warning'
-  if (entitlement.rosana_role === 'technical_user' && !entitlement.has_technical_seat) return 'warning'
+  const roles = entitlement.product_roles || [entitlement.rosana_role]
+  if (roles.includes('technical_admin') || roles.includes('technical_user')) {
+    if (!entitlement.has_technical_seat) return 'warning'
+  }
   return 'success'
 }
 
 export default function AccessStatusCard({ entitlement, groupId, compact = false }) {
   if (!entitlement) return null
-  const needsSeat = entitlement.rosana_role === 'technical_user' && !entitlement.has_technical_seat
-  const roleLabel = ROLE_LABELS[entitlement.rosana_role] || entitlement.rosana_role || 'Member'
+  const roles = entitlement.product_roles || [entitlement.rosana_role]
+  const technicalRole = roles.includes('technical_admin') || roles.includes('technical_user')
+  const needsSeat = technicalRole && !entitlement.has_technical_seat
+  const roleLabel = roles.filter(Boolean).map((role) => ROLE_LABELS[role] || role).join(', ') || 'Member'
   const accessLabel = needsSeat ? 'Technical seat required' : (ACCESS_LABELS[entitlement.access_state] || 'Access status unavailable')
   const featureSummary = needsSeat
     ? 'View and comment access are available. Analysis features are unavailable until a Technical User seat is assigned.'
@@ -44,9 +49,9 @@ export default function AccessStatusCard({ entitlement, groupId, compact = false
         <strong className="access-status-badge">{accessLabel}</strong>
       </div>
       <dl className="access-status-details">
-        <div><dt>Rosana Role</dt><dd>{roleLabel}</dd></div>
+        <div><dt>Product roles</dt><dd>{roleLabel}</dd></div>
         <div><dt>Plan</dt><dd>{entitlement.plan_name || entitlement.plan_code || 'None assigned'}</dd></div>
-        <div><dt>Technical seat</dt><dd>{entitlement.rosana_role === 'technical_user' ? (entitlement.has_technical_seat ? 'Assigned' : 'Not assigned') : 'Not required'}</dd></div>
+        <div><dt>Technical seat</dt><dd>{technicalRole ? (entitlement.has_technical_seat ? 'Assigned' : 'Not assigned') : 'Not required'}</dd></div>
         <div><dt>Access</dt><dd>{accessLabel}</dd></div>
       </dl>
       <p className="access-status-message">{featureSummary}</p>

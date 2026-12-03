@@ -20,6 +20,9 @@ export default function GroupMemberDialog({
   initialRosanaRole = 'commenter',
   initialProductRoles = ['commenter'],
   initialRole = '',
+  initialTitle = '',
+  initialOrganizationalRole = 'unspecified',
+  initialStatus = 'good_standing',
   initialPermissions = {},
   permissionEntitlements = {},
   effectivePermissions = {},
@@ -38,6 +41,9 @@ export default function GroupMemberDialog({
   const [rosanaRole, setRosanaRole] = useState(initialRosanaRole)
   const [productRoles, setProductRoles] = useState(initialProductRoles)
   const [organizationalRole, setOrganizationalRole] = useState(initialRole)
+  const [organizationalTitle, setOrganizationalTitle] = useState(initialTitle)
+  const [organizationalCategory, setOrganizationalCategory] = useState(initialOrganizationalRole)
+  const [status, setStatus] = useState(initialStatus)
   const [permissions, setPermissions] = useState(initialPermissions)
 
   useEffect(() => {
@@ -48,11 +54,14 @@ export default function GroupMemberDialog({
         setRosanaRole(initialRosanaRole)
         setProductRoles(initialProductRoles)
         setOrganizationalRole(initialRole)
+        setOrganizationalTitle(initialTitle)
+        setOrganizationalCategory(initialOrganizationalRole)
+        setStatus(initialStatus)
         setPermissions(initialPermissions)
       }
     }
     resetForm()
-  }, [isOpen, initialRosanaRole, initialProductRoles, initialRole, initialPermissions])
+  }, [isOpen, initialRosanaRole, initialProductRoles, initialRole, initialTitle, initialOrganizationalRole, initialStatus, initialPermissions])
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -74,7 +83,7 @@ export default function GroupMemberDialog({
     event.preventDefault()
     onSubmit(mode === 'invite'
       ? { userId: selectedUser.id, organizationalRole: organizationalRole.trim(), rosanaRole, productRoles, permissions }
-      : { organizationalRole: organizationalRole.trim(), rosanaRole, productRoles, permissions })
+      : { organizationalRole: organizationalRole.trim(), organizationalTitle: organizationalTitle.trim(), organizationalCategory, status, rosanaRole, productRoles, permissions })
   }
 
   return (
@@ -136,6 +145,23 @@ export default function GroupMemberDialog({
             placeholder="e.g. Coordinator"
           />
         </label>
+
+        <label className="editor-field">
+          <span className="label">Organizational title</span>
+          <input type="text" value={organizationalTitle} onChange={(event) => setOrganizationalTitle(event.target.value)} placeholder="e.g. Program Director" />
+        </label>
+        <label className="editor-field">
+          <span className="label">Organizational category</span>
+          <select value={organizationalCategory} onChange={(event) => setOrganizationalCategory(event.target.value)}>
+            {['unspecified', 'government', 'ngo', 'private_sector', 'academic', 'community'].map((value) => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          </select>
+        </label>
+        {mode === 'edit' && <label className="editor-field">
+          <span className="label">Membership status</span>
+          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            {['good_standing', 'watch_concern', 'archived', 'banned_human', 'banned_bot'].map((value) => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          </select>
+        </label>}
 
         {showPermissions && (
           <fieldset className="editor-field" disabled={permissionsLocked}>

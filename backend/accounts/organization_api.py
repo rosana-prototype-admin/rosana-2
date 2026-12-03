@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 from groups.models import Group, Membership, RosanaRole
 
 from .audit import record_admin_event
-from .entitlements import can_change_billing, can_manage_seats, can_self_assign_technical_user_seat, can_view_billing, top_level_group
+from .entitlements import can_change_billing, can_manage_seats, can_self_assign_technical_user_seat, can_view_billing, effective_product_roles, top_level_group
 from .models import Plan, SubscriptionSeat, SubscriptionSeatType, UserSubscription
 from .serializers import AdminSubscriptionSeatSerializer, OrganizationSubscriptionSerializer, UserSearchResultSerializer
 
@@ -97,6 +97,12 @@ class OrganizationSubscriptionUsersView(APIView):
             entry['seat_type'] = seat.seat_type if seat else None
             membership = Membership.objects.filter(group=group, user=user).first()
             entry['rosana_role'] = membership.rosana_role if membership else RosanaRole.TECHNICAL_ADMIN
+            entry['product_roles'] = sorted(effective_product_roles(
+                membership, is_group_admin=group.admin_id == user.pk,
+            ))
+            entry['organizational_title'] = membership.organizational_title if membership else ''
+            entry['organizational_role'] = membership.organizational_role if membership else 'unspecified'
+            entry['membership_status'] = membership.status if membership else 'good_standing'
             users.append(entry)
         return Response({
             'organization': {'id': group.id, 'name': group.name},

@@ -251,7 +251,7 @@ export default function GroupEditorPage() {
   const canDeleteMembers = Boolean(canManage || currentMember?.permissions?.delete_user)
   const blankPermissions = useMemo(() => ({}), [])
 
-  async function handleSubmitMemberDialog({ userId, rosanaRole, productRoles, organizationalRole, permissions }) {
+  async function handleSubmitMemberDialog({ userId, rosanaRole, productRoles, organizationalRole, organizationalTitle, organizationalCategory, status, permissions }) {
     setMemberDialogError('')
     setIsSubmittingMember(true)
     try {
@@ -275,6 +275,9 @@ export default function GroupEditorPage() {
           productRoles,
           organizationalRole ? [organizationalRole] : [],
           canEditPermissions ? permissions : {},
+          organizationalTitle,
+          organizationalCategory,
+          status,
         )
         setIsMemberDialogOpen(false)
         await loadMembers()
@@ -356,19 +359,16 @@ export default function GroupEditorPage() {
     },
     {
       key: 'rosana_role',
-      header: 'Rosana Role',
-      render: (member) => ({
-        financial_admin: 'Financial Admin',
-        technical_admin: 'Technical Admin',
-        technical_user: 'Technical User',
-        commenter: 'Commenter',
-      }[member.rosana_role] || member.rosana_role),
+      header: 'Product roles',
+      render: (member) => (member.product_roles || [member.rosana_role]).filter(Boolean).map((role) => role.replaceAll('_', ' ')).join(', '),
     },
     {
       key: 'organizational_roles',
       header: 'Organizational Role',
       render: (member) => member.organizational_roles.join(', ') || '—',
     },
+    { key: 'organizational_title', header: 'Title', render: (member) => member.organizational_title || '—' },
+    { key: 'status', header: 'Status', render: (member) => (member.status || 'good_standing').replaceAll('_', ' ') },
   ]
 
   const subgroupColumns = [
@@ -548,6 +548,7 @@ export default function GroupEditorPage() {
               <thead>
                 <tr>
                   <th scope="col">Category</th>
+                  <th scope="col">Type</th>
                   <th scope="col">Permission</th>
                   <th scope="col">Assigned</th>
                   <th scope="col">Effective</th>
@@ -557,9 +558,16 @@ export default function GroupEditorPage() {
                 {permissionDefinitions.map((permission) => (
                   <tr key={permission.code}>
                     <td>{permission.category}</td>
+                    <td>{(permission.permission_type || 'product_capability').replaceAll('_', ' ')}</td>
                     <td>{permission.label}</td>
                     <td>{currentMember.permissions?.[permission.code] ? 'Yes' : 'No'}</td>
-                    <td>{currentMember.effective_permissions?.[permission.code] ? 'Yes' : 'No'}</td>
+                    <td>{currentMember.effective_permissions?.[permission.code]
+                      ? 'Yes'
+                      : currentMember.permissions?.[permission.code] && currentMember.permission_entitlements?.[permission.code] === false
+                        ? 'No — unavailable on plan'
+                        : currentMember.permissions?.[permission.code]
+                          ? 'No — role or access state'
+                          : 'No'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -608,6 +616,9 @@ export default function GroupEditorPage() {
         initialRosanaRole={memberDialogMode === 'edit' ? (selectedMember?.rosana_role ?? 'commenter') : 'commenter'}
         initialProductRoles={memberDialogMode === 'edit' ? (selectedMember?.product_roles ?? [selectedMember?.rosana_role ?? 'commenter']) : ['commenter']}
         initialRole={memberDialogMode === 'edit' ? (selectedMember?.organizational_roles[0] ?? '') : ''}
+        initialTitle={memberDialogMode === 'edit' ? (selectedMember?.organizational_title ?? '') : ''}
+        initialOrganizationalRole={memberDialogMode === 'edit' ? (selectedMember?.organizational_role ?? 'unspecified') : 'unspecified'}
+        initialStatus={memberDialogMode === 'edit' ? (selectedMember?.status ?? 'good_standing') : 'good_standing'}
         initialPermissions={memberDialogMode === 'edit' ? (selectedMember?.permissions ?? blankPermissions) : blankPermissions}
         permissionEntitlements={selectedMember?.permission_entitlements ?? {}}
         effectivePermissions={selectedMember?.effective_permissions ?? {}}

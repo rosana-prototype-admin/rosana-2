@@ -32,6 +32,14 @@ function label(value) {
   return (value || 'platform admin').replaceAll('_', ' ')
 }
 
+function productRoles(user) {
+  return user.product_roles || (user.rosana_role ? [user.rosana_role] : [])
+}
+
+function roleLabels(user) {
+  return productRoles(user).map(label).join(', ') || 'Member'
+}
+
 export default function SubscriptionPage() {
   const [organizations, setOrganizations] = useState([])
   const [selectedId, setSelectedId] = useState('')
@@ -60,7 +68,8 @@ export default function SubscriptionPage() {
         records
           .filter((item) => (
             item.is_platform_admin ||
-            item.rosana_role === 'financial_admin' || item.rosana_role === 'technical_admin'
+            (item.product_roles || [item.rosana_role]).includes('financial_admin') ||
+            (item.product_roles || [item.rosana_role]).includes('technical_admin')
           ))
           .reduce((organizationsById, item) => {
             const organizationId = item.organization_id || item.group_id
@@ -223,7 +232,7 @@ export default function SubscriptionPage() {
                 }}
               >
                 <strong>{organization.group_name}</strong>
-                <span>{label(organization.rosana_role)}</span>
+                <span>{(organization.product_roles || [organization.rosana_role]).map(label).join(', ')}</span>
               </button>
             ))}
           </nav>
@@ -281,11 +290,14 @@ export default function SubscriptionPage() {
               <p>Technical seats are assigned separately from group membership.</p>
               {canManageSeats && summary?.subscription && (
                 <div className="seat-assignment-controls">
+                  <p className="subscription-note">
+                    Only Technical Admins and Technical Users can receive technical seats. Financial Admins and Commenters retain non-technical access.
+                  </p>
                   <label>
                     Assign a technical seat
                     <select value={selectedSeatUserId} onChange={(event) => setSelectedSeatUserId(event.target.value)} disabled={isUpdatingSeat}>
                       <option value="">Select a user without a seat</option>
-                      {users.filter((user) => !user.seat_type).map((user) => (
+                      {users.filter((user) => !user.seat_type && productRoles(user).some((role) => ['technical_admin', 'technical_user'].includes(role))).map((user) => (
                         <option key={user.id} value={user.id}>{user.username} ({user.email})</option>
                       ))}
                     </select>
@@ -302,15 +314,15 @@ export default function SubscriptionPage() {
               )}
               <div className="subscription-user-table-wrap">
                 <table className="subscription-user-table">
-                  <thead><tr><th>User</th><th>Email</th><th>Rosana Role</th><th>Seat</th><th>Access</th>{canManageSeats && <th>Actions</th>}</tr></thead>
+                  <thead><tr><th>User</th><th>Email</th><th>Product roles</th><th>Seat</th><th>Access</th>{canManageSeats && <th>Actions</th>}</tr></thead>
                   <tbody>
                     {users.map((user) => (
                       <tr key={user.id}>
                         <td>{user.username}</td>
                         <td>{user.email}</td>
-                        <td>{label(user.rosana_role || 'member')}</td>
+                        <td>{roleLabels(user)}</td>
                         <td>{user.seat_type ? label(user.seat_type) : 'No seat'}</td>
-                        <td>{user.rosana_role === 'technical_user' && !user.seat_type ? 'Seat required for analysis' : user.rosana_role === 'commenter' ? 'Comment access' : 'Full technical access'}</td>
+                        <td>{productRoles(user).some((role) => ['technical_admin', 'technical_user'].includes(role)) && !user.seat_type ? 'Technical seat required for analysis' : productRoles(user).includes('commenter') && !productRoles(user).some((role) => ['technical_admin', 'technical_user'].includes(role)) ? 'Comment access' : 'Full technical access'}</td>
                         {canManageSeats && <td>{user.seat_id && <button type="button" onClick={() => releaseSeat(user)} disabled={isUpdatingSeat}>Release</button>}</td>}
                       </tr>
                     ))}

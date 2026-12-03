@@ -201,6 +201,7 @@ class MyEntitlementsView(APIView):
                 'organization_id': context.group.id if context.group else None,
                 'organization_name': context.group.name if context.group else None,
                 'rosana_role': context.rosana_role,
+                'product_roles': sorted(context.product_roles),
                 'plan_code': subscription.plan_code if subscription else None,
                 'plan_name': subscription.plan.name if subscription and subscription.plan_id else None,
                 'access_state': context.access_state,

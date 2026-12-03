@@ -80,7 +80,7 @@ export async function leaveGroup(groupId) {
   await client.post(`/groups/${groupId}/leave/`)
 }
 
-export async function changeGroupMemberRoles(groupId, userId, rosanaRole, productRoles, organizationalRoles, permissions) {
+export async function changeGroupMemberRoles(groupId, userId, rosanaRole, productRoles, organizationalRoles, permissions, organizationalTitle, organizationalRole, status) {
   const { data } = await client.patch(`/groups/${groupId}/members/${userId}/`, {
     rosana_role: rosanaRole,
     is_financial_admin: productRoles.includes('financial_admin'),
@@ -88,6 +88,9 @@ export async function changeGroupMemberRoles(groupId, userId, rosanaRole, produc
     is_technical_user: productRoles.includes('technical_user'),
     is_commenter: productRoles.includes('commenter'),
     organizational_roles: organizationalRoles,
+    organizational_title: organizationalTitle,
+    organizational_role: organizationalRole,
+    status,
     permissions,
   })
   return data

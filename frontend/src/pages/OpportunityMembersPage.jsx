@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { getOpportunity } from '../api/opportunities'
+import { getOpportunity, grantOpportunityReviewAccess, listOpportunityReviewAccess, revokeOpportunityReviewAccess } from '../api/opportunities'
 import { changeMemberRole, inviteGroup, inviteMember, listMembers, removeMember } from '../api/opportunityMembers'
 import DataTable from '../components/DataTable'
 import ConfirmDialog from '../components/ConfirmDialog'
 import MemberDialog from '../components/MemberDialog'
 import GroupInviteDialog from '../components/GroupInviteDialog'
+import UserSearchField from '../components/UserSearchField'
 import { useAuth } from '../hooks/useAuth'
 import { apiErrorMessage } from '../utils/apiError'
 import '../styles/editorForm.css'
@@ -37,6 +38,13 @@ export default function OpportunityMembersPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [dialogError, setDialogError] = useState('')
   const [inviteGroupError, setInviteGroupError] = useState('')
+  const [reviewAccess, setReviewAccess] = useState([])
+  const [reviewUser, setReviewUser] = useState(null)
+  const [reviewQuery, setReviewQuery] = useState('')
+  const [reviewPermission, setReviewPermission] = useState('view')
+  const [reviewEndsAt, setReviewEndsAt] = useState('')
+  const [reviewError, setReviewError] = useState('')
+  const [isReviewSubmitting, setIsReviewSubmitting] = useState(false)
 
   const canManageMembers = opportunity && user && opportunity.manager === user.id
 
@@ -57,10 +65,11 @@ export default function OpportunityMembersPage() {
       setIsLoading(true)
       setLoadError('')
       try {
-        const [opportunityData, memberData] = await Promise.all([getOpportunity(id), listMembers(id)])
+      const [opportunityData, memberData, reviewData] = await Promise.all([getOpportunity(id), listMembers(id), listOpportunityReviewAccess(id)])
         if (cancelled) return
         setOpportunity(opportunityData)
         setMembers(memberData)
+        setReviewAccess(reviewData)
       } catch (err) {
         if (!cancelled) {
           setLoadError(
@@ -79,6 +88,45 @@ export default function OpportunityMembersPage() {
       cancelled = true
     }
   }, [id])
+
+  async function refreshReviewAccess() {
+    setReviewAccess(await listOpportunityReviewAccess(id))
+  }
+
+  async function handleGrantReviewAccess(event) {
+    event.preventDefault()
+    if (!reviewUser) {
+      setReviewError('Select a user from the search results.')
+      return
+    }
+    setReviewError('')
+    setIsReviewSubmitting(true)
+    try {
+      await grantOpportunityReviewAccess(id, {
+        invited_user_id: reviewUser.id,
+        permission: reviewPermission,
+        ends_at: reviewEndsAt ? new Date(reviewEndsAt).toISOString() : null,
+      })
+      setReviewUser(null)
+      setReviewQuery('')
+      setReviewEndsAt('')
+      await refreshReviewAccess()
+    } catch (err) {
+      setReviewError(apiErrorMessage(err, 'Unable to grant review access.'))
+    } finally {
+      setIsReviewSubmitting(false)
+    }
+  }
+
+  async function handleRevokeReviewAccess(userId) {
+    setReviewError('')
+    try {
+      await revokeOpportunityReviewAccess(id, userId)
+      await refreshReviewAccess()
+    } catch (err) {
+      setReviewError(apiErrorMessage(err, 'Unable to revoke review access.'))
+    }
+  }
 
   const selectedMember = members.find((member) => member.id === selectedUserId) || null
 
@@ -231,6 +279,42 @@ export default function OpportunityMembersPage() {
           onSelectRow={setSelectedUserId}
           emptyMessage="No members yet."
         />
+      </section>
+
+      <section className="editor-section">
+        <div className="editor-section-header">
+          <h2>External review access</h2>
+        </div>
+        <p className="text-sm">Invite a user to view or comment on this opportunity without adding them as an opportunity member.</p>
+        {reviewError && <p className="form-error" role="alert">{reviewError}</p>}
+        {canManageMembers && (
+          <form className="editor-form-grid" onSubmit={handleGrantReviewAccess}>
+            <label className="editor-field">
+              <span className="label">User</span>
+              <UserSearchField value={reviewQuery} onChange={(value) => { setReviewQuery(value); setReviewUser(null) }} onSelectUser={setReviewUser} opportunityId={id} placeholder="Search by name, username, or email" />
+            </label>
+            <label className="editor-field">
+              <span className="label">Permission</span>
+              <select value={reviewPermission} onChange={(event) => setReviewPermission(event.target.value)}>
+                <option value="view">View</option>
+                <option value="comment">View and comment</option>
+              </select>
+            </label>
+            <label className="editor-field">
+              <span className="label">Expires (optional)</span>
+              <input type="datetime-local" value={reviewEndsAt} onChange={(event) => setReviewEndsAt(event.target.value)} />
+            </label>
+            <button type="submit" disabled={isReviewSubmitting || !reviewUser}>{isReviewSubmitting ? 'Saving...' : 'Grant review access'}</button>
+          </form>
+        )}
+        <ul>
+          {reviewAccess.filter((access) => access.status === 'active').map((access) => (
+            <li key={access.id}>
+              {access.invited_user?.username || access.invited_user?.email || `User ${access.invited_user_id}`} — {access.permission === 'comment' ? 'View and comment' : 'View'}
+              {canManageMembers && <button type="button" onClick={() => handleRevokeReviewAccess(access.invited_user?.id || access.invited_user_id)}>Revoke</button>}
+            </li>
+          ))}
+        </ul>
       </section>
 
       <MemberDialog

@@ -28,3 +28,17 @@ export async function cloneOpportunity(id) {
   const { data } = await client.post(`/opportunities/${id}/clone/`)
   return data
 }
+
+export async function listOpportunityReviewAccess(id) {
+  const { data } = await client.get(`/opportunities/${id}/review-access/`)
+  return data
+}
+
+export async function grantOpportunityReviewAccess(id, payload) {
+  const { data } = await client.post(`/opportunities/${id}/review-access/`, payload)
+  return data
+}
+
+export async function revokeOpportunityReviewAccess(id, userId) {
+  await client.delete(`/opportunities/${id}/review-access/${userId}/`)
+}
