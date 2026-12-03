@@ -1,4 +1,5 @@
 from django.shortcuts import get_object_or_404
+from django.db.models import Q
 from rest_framework import mixins, permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -8,7 +9,7 @@ from accounts.models import User
 from geo.serializers import JcodeSerializer
 
 from .cloning import clone_opportunity
-from .models import Opportunity, Project, Site, Strategy
+from .models import Opportunity, ResourceReviewAccess, Project, Site, Strategy
 from .permissions import (
     OpportunityAccessPermission,
     ProjectAncestorScopedMixin,
@@ -21,6 +22,7 @@ from .permissions import (
     has_group_permission,
     has_opportunity_permission,
     user_has_group_membership,
+    review_accessible_opportunity_ids,
 )
 from .serializers import (
     ChangeMemberRoleSerializer,
@@ -28,6 +30,7 @@ from .serializers import (
     InviteMemberSerializer,
     OpportunityMemberSerializer,
     OpportunitySerializer,
+    ResourceReviewAccessSerializer,
     ProjectSerializer,
     SiteSerializer,
     StrategySerializer,
@@ -65,9 +68,14 @@ class OpportunityViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, OpportunityAccessPermission]
 
     def get_queryset(self):
+        visible = Opportunity.objects.visible_to(self.request.user)
+        review_ids = review_accessible_opportunity_ids(self.request.user)
+        candidate = Opportunity.objects.filter(
+            Q(pk__in=visible.values('pk')) | Q(pk__in=review_ids)
+        ).distinct()
         return (
             entitled_opportunity_queryset(
-                Opportunity.objects.visible_to(self.request.user), self.request.user
+                candidate, self.request.user
             )
             .select_related('focus_area', 'specific_focus_area', 'lead_agency', 'manager')
             .prefetch_related('assoc_agencies', 'delegates', 'stakeholders')
@@ -121,6 +129,52 @@ class OpportunityViewSet(viewsets.ModelViewSet):
         # GET: any read access (manager/delegate/stakeholder) may view the member list.
         opportunity = self.get_object()
         return Response(OpportunityMemberSerializer(_opportunity_members(opportunity), many=True).data)
+
+    @action(detail=True, methods=['get', 'post'], url_path='review-access')
+    def review_access(self, request, pk=None):
+        opportunity = _membership_opportunity(request, pk) if request.method == 'POST' else self.get_object()
+        if request.method == 'POST':
+            enforce_opportunity_membership_write_access(
+                request.user,
+                opportunity,
+                can_invite(request.user, opportunity),
+                'grant external review access',
+            )
+            serializer = ResourceReviewAccessSerializer(
+                data=request.data,
+                context={'request': request, 'opportunity': opportunity},
+            )
+            serializer.is_valid(raise_exception=True)
+            access = serializer.save()
+            return Response(ResourceReviewAccessSerializer(access).data, status=201)
+
+        accesses = ResourceReviewAccess.objects.filter(
+            resource_object_id=opportunity.pk,
+            resource_content_type__app_label='projects',
+            resource_content_type__model='opportunity',
+        ).select_related('invited_user', 'created_by')
+        return Response(ResourceReviewAccessSerializer(accesses, many=True).data)
+
+    @action(detail=True, methods=['delete'], url_path=r'review-access/(?P<user_id>\d+)')
+    def revoke_review_access(self, request, pk=None, user_id=None):
+        opportunity = _membership_opportunity(request, pk)
+        enforce_opportunity_membership_write_access(
+            request.user,
+            opportunity,
+            can_invite(request.user, opportunity),
+            'revoke external review access',
+        )
+        access = get_object_or_404(
+            ResourceReviewAccess,
+            resource_object_id=opportunity.pk,
+            resource_content_type__app_label='projects',
+            resource_content_type__model='opportunity',
+            invited_user_id=user_id,
+            status=ResourceReviewAccess.Status.ACTIVE,
+        )
+        access.status = ResourceReviewAccess.Status.REVOKED
+        access.save(update_fields=['status', 'modified_at'])
+        return Response(status=204)
 
     @action(detail=True, methods=['post'], url_path='invite-group')
     def invite_group(self, request, pk=None):

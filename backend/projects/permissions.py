@@ -1,5 +1,7 @@
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
+from django.contrib.contenttypes.models import ContentType
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -14,10 +16,41 @@ from accounts.entitlements import (
     subscription_for_group,
 )
 from groups.permissions import has_group_permission, has_opportunity_permission, user_has_group_membership
+from .models import Opportunity, ResourceReviewAccess
+
+
+def current_review_access(user, opportunity, permission='view'):
+    content_type = ContentType.objects.get_for_model(opportunity)
+    access = ResourceReviewAccess.objects.filter(
+        resource_content_type=content_type,
+        resource_object_id=opportunity.pk,
+        invited_user=user,
+        status=ResourceReviewAccess.Status.ACTIVE,
+        starts_at__lte=timezone.now(),
+    ).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=timezone.now())).first()
+    if access is None:
+        return None
+    if permission == 'comment' and access.permission != ResourceReviewAccess.Permission.COMMENT:
+        return None
+    return access
+
+
+def review_accessible_opportunity_ids(user):
+    now = timezone.now()
+    content_type = ContentType.objects.get_for_model(Opportunity)
+    return ResourceReviewAccess.objects.filter(
+        resource_content_type=content_type,
+        invited_user=user,
+        status=ResourceReviewAccess.Status.ACTIVE,
+        starts_at__lte=now,
+    ).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now)).values_list('resource_object_id', flat=True)
 
 
 def can_read(user, opportunity):
     if is_platform_admin(user):
+        return True
+    review_access = current_review_access(user, opportunity)
+    if review_access is not None:
         return True
     legacy_access = (
         opportunity.manager_id == user.pk
@@ -49,6 +82,8 @@ def can_write(user, opportunity):
 def can_comment(user, opportunity):
     """Whether the user may comment under the current subscription rules."""
     subscription = subscription_for_group(opportunity.lead_agency)
+    if current_review_access(user, opportunity, 'comment') is not None:
+        return True
     if subscription is None:
         return True
     context = entitlement_context(user, opportunity.lead_agency)

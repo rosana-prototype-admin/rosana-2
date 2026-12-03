@@ -3,6 +3,9 @@ from django.db import models
 from django.db.models import Q
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+from django.utils import timezone
 
 from focusareas.models import InterventionType
 
@@ -88,6 +91,62 @@ class Opportunity(models.Model):
 
     def get_opportunity(self):
         return self
+
+
+class ResourceReviewAccess(models.Model):
+    """Explicit, time-bounded access for an external resource reviewer."""
+
+    class Permission(models.TextChoices):
+        VIEW = 'view', 'View'
+        COMMENT = 'comment', 'View and comment'
+
+    class Status(models.TextChoices):
+        ACTIVE = 'active', 'Active'
+        REVOKED = 'revoked', 'Revoked'
+
+    resource_content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    resource_object_id = models.PositiveBigIntegerField()
+    resource = GenericForeignKey('resource_content_type', 'resource_object_id')
+    invited_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='resource_review_access',
+    )
+    permission = models.CharField(max_length=10, choices=Permission.choices, default=Permission.VIEW)
+    starts_at = models.DateTimeField(default=timezone.now)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='created_resource_review_access',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    modified_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['resource_content_type', 'resource_object_id', 'invited_user'],
+                condition=models.Q(status='active'),
+                name='unique_active_resource_review_access',
+            ),
+        ]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.ends_at is not None and self.ends_at <= self.starts_at:
+            raise ValidationError({'ends_at': 'Review access must end after it starts.'})
+
+    def is_current(self, now=None):
+        now = now or timezone.now()
+        return (
+            self.status == self.Status.ACTIVE
+            and self.starts_at <= now
+            and (self.ends_at is None or self.ends_at > now)
+        )
 
 
 class Project(models.Model):

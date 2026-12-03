@@ -267,6 +267,56 @@ class MembershipEndpointTests(OpportunityTestCase):
     def invite_group_url(self, opportunity=None):
         return f'/api/opportunities/{(opportunity or self.opportunity).pk}/invite-group/'
 
+    def review_access_url(self, opportunity=None):
+        return f'/api/opportunities/{(opportunity or self.opportunity).pk}/review-access/'
+
+    def test_manager_can_grant_explicit_external_review_access(self):
+        self.client.force_authenticate(user=self.manager)
+        response = self.client.post(
+            self.review_access_url(),
+            {'invited_user_id': self.stranger.pk, 'permission': 'comment'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['permission'], 'comment')
+        self.assertFalse(Membership.objects.filter(user=self.stranger, group=self.lead_agency).exists())
+
+        self.client.force_authenticate(user=self.stranger)
+        detail_response = self.client.get(f'/api/opportunities/{self.opportunity.pk}/')
+        list_response = self.client.get('/api/opportunities/')
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(list_response.data), 1)
+
+    def test_external_review_access_survives_owner_subscription_restriction(self):
+        self.client.force_authenticate(user=self.manager)
+        response = self.client.post(
+            self.review_access_url(),
+            {'invited_user_id': self.stranger.pk, 'permission': 'view'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.subscription.status = 'paused'
+        self.subscription.save(update_fields=['status'])
+
+        self.client.force_authenticate(user=self.stranger)
+        response = self.client.get(f'/api/opportunities/{self.opportunity.pk}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_manager_can_revoke_external_review_access(self):
+        self.client.force_authenticate(user=self.manager)
+        response = self.client.post(
+            self.review_access_url(),
+            {'invited_user_id': self.stranger.pk, 'permission': 'view'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        response = self.client.delete(f'{self.review_access_url()}{self.stranger.pk}/')
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.force_authenticate(user=self.stranger)
+        response = self.client.get(f'/api/opportunities/{self.opportunity.pk}/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_manager_can_list_members(self):
         self.client.force_authenticate(user=self.manager)
         response = self.client.get(self.members_url())

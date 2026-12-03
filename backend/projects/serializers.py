@@ -1,4 +1,6 @@
 from django.db.models import Q
+from django.contrib.contenttypes.models import ContentType
+from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.models import User
@@ -7,7 +9,7 @@ from geo.serializers import JcodeSerializer
 from focusareas.serializers import InterventionTypeSerializer
 from groups.models import Group, Membership
 
-from .models import CASUALTY_TABLE_SIZE, Opportunity, Project, Site, Strategy
+from .models import CASUALTY_TABLE_SIZE, Opportunity, Project, ResourceReviewAccess, Site, Strategy
 
 
 class OpportunitySerializer(serializers.ModelSerializer):
@@ -83,6 +85,41 @@ class OpportunityMemberSerializer(serializers.Serializer):
     last_name = serializers.CharField()
     email = serializers.EmailField()
     role = serializers.ChoiceField(choices=['manager', 'delegate', 'stakeholder'])
+
+
+class ResourceReviewAccessSerializer(serializers.ModelSerializer):
+    invited_user = serializers.PrimaryKeyRelatedField(read_only=True)
+    invited_user_id = serializers.PrimaryKeyRelatedField(
+        source='invited_user', queryset=User.objects.filter(is_active=True), write_only=True,
+    )
+    created_by = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    class Meta:
+        model = ResourceReviewAccess
+        fields = [
+            'id', 'invited_user', 'invited_user_id', 'permission',
+            'starts_at', 'ends_at', 'status', 'created_by', 'created_at', 'modified_at',
+        ]
+        read_only_fields = ['id', 'invited_user', 'status', 'created_by', 'created_at', 'modified_at']
+
+    def validate(self, attrs):
+        opportunity = self.context['opportunity']
+        user = attrs['invited_user']
+        if user.pk == opportunity.manager_id:
+            raise serializers.ValidationError({'invited_user_id': 'The opportunity manager already has access.'})
+        if attrs.get('ends_at') is not None and attrs['ends_at'] <= attrs.get('starts_at', timezone.now()):
+            raise serializers.ValidationError({'ends_at': 'Review access must end after it starts.'})
+        return attrs
+
+    def create(self, validated_data):
+        opportunity = self.context['opportunity']
+        content_type = ContentType.objects.get_for_model(opportunity)
+        return ResourceReviewAccess.objects.create(
+            resource_content_type=content_type,
+            resource_object_id=opportunity.pk,
+            created_by=self.context['request'].user,
+            **validated_data,
+        )
 
 
 class InviteMemberSerializer(serializers.Serializer):
