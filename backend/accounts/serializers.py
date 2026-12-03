@@ -3,9 +3,10 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework import serializers
 
-from groups.models import Group
+from groups.models import Group, Membership, RosanaRole
 
-from .models import AuditEvent, Contract, DeactivationSource, Plan, SubscriptionSeat, User, UserSubscription
+from .entitlements import effective_product_roles
+from .models import AuditEvent, Contract, DeactivationSource, Plan, SubscriptionSeat, SubscriptionSeatType, User, UserSubscription
 from .staff import validate_staff_account_change
 
 
@@ -254,12 +255,37 @@ class AdminSubscriptionSeatSerializer(serializers.ModelSerializer):
         fields = ['id', 'user', 'user_id', 'seat_type', 'assigned_at', 'released_at']
         read_only_fields = ['id', 'assigned_at', 'released_at']
 
+    def validate(self, attrs):
+        if 'seat_type' not in self.initial_data and attrs.get('user') is not None:
+            if attrs['user'].pk == self.context['subscription'].group.admin_id:
+                attrs['seat_type'] = SubscriptionSeatType.TECHNICAL_ADMIN
+        return attrs
+
     def validate_user(self, user):
         subscription = self.context['subscription']
         if subscription is None:
             raise serializers.ValidationError('Create a subscription before assigning seats.')
         if user not in subscription.group.effective_members():
             raise serializers.ValidationError('The user must belong to this company group before receiving a seat.')
+        if not user.is_active:
+            raise serializers.ValidationError('The user must have an active account before receiving a seat.')
+        membership = Membership.objects.filter(group=subscription.group, user=user).first()
+        product_roles = effective_product_roles(
+            membership,
+            is_group_admin=user.pk == subscription.group.admin_id,
+        )
+        requested_type = self.initial_data.get('seat_type')
+        if not requested_type and user.pk == subscription.group.admin_id:
+            requested_type = SubscriptionSeatType.TECHNICAL_ADMIN
+        requested_type = requested_type or SubscriptionSeatType.TECHNICAL_USER
+        if requested_type == SubscriptionSeatType.TECHNICAL_ADMIN:
+            eligible = RosanaRole.TECHNICAL_ADMIN in product_roles
+        else:
+            eligible = RosanaRole.TECHNICAL_USER in product_roles
+        if not eligible:
+            raise serializers.ValidationError(
+                'The user must have the matching Technical Admin or Technical User product role before receiving this seat.'
+            )
         if subscription.seats.filter(released_at__isnull=True).count() >= subscription.seat_limit:
             raise serializers.ValidationError('This subscription has no available seats.')
         return user

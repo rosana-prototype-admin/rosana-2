@@ -21,6 +21,9 @@ class OrganizationSubscriptionWorkflowTests(APITestCase):
         self.commenter = User.objects.create_user(
             username='commenter', email='commenter@example.com', password='pw'
         )
+        self.technical_user = User.objects.create_user(
+            username='technical-user', email='technical-user@example.com', password='pw'
+        )
         self.organization = Group.objects.create(name='Billing Organization', admin=self.technical_admin)
         Membership.objects.create(
             group=self.organization,
@@ -31,6 +34,11 @@ class OrganizationSubscriptionWorkflowTests(APITestCase):
             group=self.organization,
             user=self.commenter,
             rosana_role=RosanaRole.COMMENTER,
+        )
+        Membership.objects.create(
+            group=self.organization,
+            user=self.technical_user,
+            rosana_role=RosanaRole.TECHNICAL_USER,
         )
         self.plan = Plan.objects.create(code='self-service-test', name='Self-Service Test')
         self.new_plan = Plan.objects.create(code='self-service-plus', name='Self-Service Plus')
@@ -115,24 +123,25 @@ class OrganizationSubscriptionWorkflowTests(APITestCase):
         SubscriptionSeat.objects.create(
             subscription=self.subscription,
             user=self.technical_admin,
+            seat_type='technical_admin',
         )
         self.client.force_authenticate(user=self.financial_admin)
         response = self.client.get(self.users_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         by_username = {entry['username']: entry for entry in response.data['users']}
-        self.assertEqual(by_username['technical-admin']['seat_type'], 'technical_user')
+        self.assertEqual(by_username['technical-admin']['seat_type'], 'technical_admin')
 
     def test_technical_admin_can_assign_and_release_seat(self):
         self.client.force_authenticate(user=self.technical_admin)
-        response = self.client.post(self.seats_url(), {'user_id': self.commenter.pk}, format='json')
+        response = self.client.post(self.seats_url(), {'user_id': self.technical_user.pk}, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         seat_id = response.data['id']
-        self.assertEqual(response.data['user']['id'], self.commenter.pk)
+        self.assertEqual(response.data['user']['id'], self.technical_user.pk)
 
         response = self.client.get(self.users_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        commenter = next(entry for entry in response.data['users'] if entry['id'] == self.commenter.pk)
-        self.assertEqual(commenter['seat_id'], seat_id)
+        technical_user = next(entry for entry in response.data['users'] if entry['id'] == self.technical_user.pk)
+        self.assertEqual(technical_user['seat_id'], seat_id)
 
         response = self.client.delete(self.seat_url(seat_id))
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
@@ -146,7 +155,20 @@ class OrganizationSubscriptionWorkflowTests(APITestCase):
         self.subscription.seat_limit = 1
         self.subscription.save(update_fields=['seat_limit'])
         self.client.force_authenticate(user=self.technical_admin)
-        response = self.client.post(self.seats_url(), {'user_id': self.commenter.pk}, format='json')
+        response = self.client.post(self.seats_url(), {'user_id': self.technical_user.pk}, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        response = self.client.post(self.seats_url(), {'user_id': self.financial_admin.pk}, format='json')
+        response = self.client.post(self.seats_url(), {'user_id': self.technical_user.pk}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_technical_user_can_self_register_when_plan_allows_it(self):
+        self.subscription.plan.technical_user_seat_policy = 'self_registration'
+        self.subscription.plan.save(update_fields=['technical_user_seat_policy'])
+        self.client.force_authenticate(user=self.technical_user)
+        response = self.client.post(self.seats_url(), {'user_id': self.technical_user.pk}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['seat_type'], 'technical_user')
+
+    def test_technical_user_cannot_self_register_without_policy_support(self):
+        self.client.force_authenticate(user=self.technical_user)
+        response = self.client.post(self.seats_url(), {'user_id': self.technical_user.pk}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

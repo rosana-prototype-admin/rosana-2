@@ -8,8 +8,8 @@ from rest_framework.views import APIView
 from groups.models import Group, Membership, RosanaRole
 
 from .audit import record_admin_event
-from .entitlements import can_change_billing, can_manage_seats, can_view_billing, top_level_group
-from .models import Plan, SubscriptionSeat, UserSubscription
+from .entitlements import can_change_billing, can_manage_seats, can_self_assign_technical_user_seat, can_view_billing, top_level_group
+from .models import Plan, SubscriptionSeat, SubscriptionSeatType, UserSubscription
 from .serializers import AdminSubscriptionSeatSerializer, OrganizationSubscriptionSerializer, UserSearchResultSerializer
 
 
@@ -111,12 +111,18 @@ class OrganizationSubscriptionSeatListCreateView(APIView):
 
     def post(self, request, group_pk):
         group = organization_for_request(request, group_pk)
-        if not can_manage_seats(request.user, group):
+        subscription = group.subscriptions.order_by('-starts_at', '-created_at').first()
+        self_registration = (
+            subscription is not None
+            and str(request.data.get('user_id')) == str(request.user.pk)
+            and request.data.get('seat_type', SubscriptionSeatType.TECHNICAL_USER) == SubscriptionSeatType.TECHNICAL_USER
+            and can_self_assign_technical_user_seat(request.user, group, subscription)
+        )
+        if not can_manage_seats(request.user, group) and not self_registration:
             return Response(
-                {'detail': 'Only a Technical Admin may assign seats.'},
+                {'detail': 'A Technical Admin must assign this seat, or the plan must allow Technical User self-registration.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        subscription = group.subscriptions.order_by('-starts_at', '-created_at').first()
         if subscription is None:
             raise serializers.ValidationError({'detail': 'Create a subscription before assigning seats.'})
         if subscription.seats.filter(released_at__isnull=True).count() >= subscription.seat_limit:

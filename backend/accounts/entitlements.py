@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from groups.models import Group, Membership, RosanaRole, MembershipStatus
 
-from .models import PlanFeature, SubscriptionSeatType, SubscriptionStatus, UserSubscription
+from .models import PlanFeature, SeatAssignmentPolicy, SubscriptionSeatType, SubscriptionStatus, UserSubscription
 
 
 class AccessState:
@@ -346,3 +346,15 @@ def can_manage_seats(user, group=None):
         RosanaRole.TECHNICAL_ADMIN in context.product_roles
         and context.access_state == AccessState.ACTIVE
     )
+
+
+def can_self_assign_technical_user_seat(user, group=None, subscription=None):
+    """Whether a Technical User may claim their own seat under the plan policy."""
+    context = entitlement_context(user, group)
+    subscription = subscription or context.subscription
+    if subscription is None or context.access_state != AccessState.ACTIVE:
+        return False
+    if RosanaRole.TECHNICAL_USER not in context.product_roles:
+        return False
+    policy = getattr(subscription.plan, 'technical_user_seat_policy', None)
+    return policy in {SeatAssignmentPolicy.SELF_REGISTRATION, SeatAssignmentPolicy.SINGLE_USER}
