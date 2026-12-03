@@ -11,6 +11,7 @@ class Notification(models.Model):
     class Type(models.TextChoices):
         GROUP_INVITE = 'group_invite', 'Group Invite'
         GROUP_JOIN_REQUEST = 'group_join_request', 'Group Join Request'
+        SUBSCRIPTION_WARNING = 'subscription_warning', 'Subscription Warning'
 
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
@@ -39,6 +40,7 @@ class Notification(models.Model):
     is_commenter = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     modified_at = models.DateTimeField(auto_now=True)
+    message = models.TextField(blank=True)
 
     class Meta:
         ordering = ['-created_at']

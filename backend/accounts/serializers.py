@@ -192,7 +192,7 @@ class OrganizationSubscriptionSerializer(serializers.ModelSerializer):
         model = UserSubscription
         fields = [
             'id', 'plan_id', 'plan_code', 'plan_name', 'acquisition_type', 'status',
-            'starts_at', 'ends_at', 'seat_limit', 'created_at', 'updated_at',
+            'starts_at', 'ends_at', 'seat_limit', 'automatic_renewal_status', 'created_at', 'updated_at',
         ]
         read_only_fields = [
             'id', 'plan_code', 'plan_name', 'acquisition_type', 'created_at', 'updated_at',

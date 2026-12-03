@@ -55,6 +55,14 @@ export default function AccessStatusCard({ entitlement, groupId, compact = false
         <div><dt>Access</dt><dd>{accessLabel}</dd></div>
       </dl>
       <p className="access-status-message">{featureSummary}</p>
+      {entitlement.lifecycle_banner?.message && (
+        <p className={`access-status-message access-status-banner-${entitlement.lifecycle_banner.tone || 'warning'}`} role="status">
+          {entitlement.lifecycle_banner.message}
+        </p>
+      )}
+      {entitlement.automatic_renewal_status && entitlement.automatic_renewal_status !== 'not_applicable' && (
+        <p className="access-status-message">Automatic renewal: {entitlement.automatic_renewal_status.replaceAll('_', ' ')}</p>
+      )}
       <div className="access-status-actions">
         <Link to={`/groups/${entitlement.group_id || groupId}`}>View group</Link>
         <Link to="/subscription">View subscription and seats</Link>

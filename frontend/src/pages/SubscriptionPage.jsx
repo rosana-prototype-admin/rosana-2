@@ -113,6 +113,7 @@ export default function SubscriptionPage() {
         seat_limit: subscription?.seat_limit ?? 1,
         starts_at: dateValue(subscription?.starts_at),
         ends_at: dateValue(subscription?.ends_at),
+        automatic_renewal_status: subscription?.automatic_renewal_status || 'unknown',
       })
     }).catch(() => {
       if (!cancelled) setError('Unable to load subscription details.')
@@ -137,6 +138,7 @@ export default function SubscriptionPage() {
         seat_limit: Number(form.seat_limit),
         starts_at: isoValue(form.starts_at),
         ends_at: isoValue(form.ends_at),
+        automatic_renewal_status: form.automatic_renewal_status,
       })
       setSummary((current) => ({ ...current, subscription: updated }))
       setForm({
@@ -145,6 +147,7 @@ export default function SubscriptionPage() {
         seat_limit: updated.seat_limit,
         starts_at: dateValue(updated.starts_at),
         ends_at: dateValue(updated.ends_at),
+        automatic_renewal_status: updated.automatic_renewal_status || 'unknown',
       })
       setMessage('Subscription changes saved.')
     } catch (requestError) {
@@ -279,6 +282,15 @@ export default function SubscriptionPage() {
                   <label>
                     Ends
                     <input name="ends_at" type="datetime-local" value={form.ends_at} onChange={updateField} disabled={!canChange} />
+                  </label>
+                  <label>
+                    Automatic renewal
+                    <select name="automatic_renewal_status" value={form.automatic_renewal_status} onChange={updateField} disabled={!canChange}>
+                      <option value="unknown">Unknown</option>
+                      <option value="enabled">Enabled</option>
+                      <option value="disabled">Disabled</option>
+                      <option value="not_applicable">Not applicable</option>
+                    </select>
                   </label>
                   {canChange ? <button type="submit" disabled={isSaving}>{isSaving ? 'Saving...' : 'Save subscription'}</button> : <p className="subscription-readonly">Technical Admins can view this information but cannot change billing details.</p>}
                 </form>

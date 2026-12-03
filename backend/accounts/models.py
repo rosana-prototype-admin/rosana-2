@@ -33,6 +33,13 @@ class SubscriptionAcquisition(models.TextChoices):
     NEGOTIATED = 'negotiated', 'Negotiated enterprise contract'
 
 
+class AutomaticRenewalStatus(models.TextChoices):
+    UNKNOWN = 'unknown', 'Unknown'
+    ENABLED = 'enabled', 'Enabled'
+    DISABLED = 'disabled', 'Disabled'
+    NOT_APPLICABLE = 'not_applicable', 'Not applicable'
+
+
 class SeatAssignmentPolicy(models.TextChoices):
     SINGLE_USER = 'single_user', 'Single user'
     SELF_REGISTRATION = 'self_registration', 'Self-registration'
@@ -215,6 +222,10 @@ class UserSubscription(models.Model):
     seat_limit = models.PositiveIntegerField(default=1)
     external_reference = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
+    automatic_renewal_status = models.CharField(
+        max_length=20, choices=AutomaticRenewalStatus.choices,
+        default=AutomaticRenewalStatus.UNKNOWN,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -229,6 +240,24 @@ class UserSubscription(models.Model):
 
     def __str__(self):
         return f'{self.group.name}: {self.plan_code} ({self.status})'
+
+
+class SubscriptionWarning(models.Model):
+    """Idempotent operational record for a lifecycle warning or notification."""
+
+    subscription = models.ForeignKey(UserSubscription, on_delete=models.CASCADE, related_name='warnings')
+    warning_code = models.CharField(max_length=40)
+    scheduled_for = models.DateTimeField()
+    sent_at = models.DateTimeField(null=True, blank=True)
+    recipients = models.JSONField(default=list, blank=True)
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['scheduled_for', 'id']
+        constraints = [models.UniqueConstraint(
+            fields=['subscription', 'warning_code'], name='unique_subscription_warning_code',
+        )]
 
 
 class Contract(models.Model):

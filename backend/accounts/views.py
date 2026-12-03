@@ -16,6 +16,7 @@ from groups.permissions import has_group_permission
 from accounts.audit import record_admin_event
 from .email import send_verification_email
 from .entitlements import can_use_feature, entitlement_context, is_platform_admin
+from .lifecycle import subscription_lifecycle_banner
 from .models import DeactivationSource, User
 from .password_reset import send_password_reset_email
 from .serializers import (
@@ -205,6 +206,8 @@ class MyEntitlementsView(APIView):
                 'plan_code': subscription.plan_code if subscription else None,
                 'plan_name': subscription.plan.name if subscription and subscription.plan_id else None,
                 'access_state': context.access_state,
+                'automatic_renewal_status': subscription.automatic_renewal_status if subscription else 'not_applicable',
+                'lifecycle_banner': subscription_lifecycle_banner(subscription),
                 'has_technical_seat': context.has_technical_seat,
                 'is_platform_admin': is_platform_admin(request.user),
                 'features': {

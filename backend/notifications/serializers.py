@@ -16,7 +16,7 @@ class NotificationSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'notification_type', 'status', 'group', 'user', 'rosana_role',
             'is_financial_admin', 'is_technical_admin', 'is_technical_user', 'is_commenter',
-            'organizational_roles', 'permissions', 'is_requester', 'created_at', 'modified_at',
+            'organizational_roles', 'permissions', 'message', 'is_requester', 'created_at', 'modified_at',
         ]
         read_only_fields = fields
 
