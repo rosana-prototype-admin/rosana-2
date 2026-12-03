@@ -18,6 +18,7 @@ export default function GroupMemberDialog({
   mode,
   memberLabel,
   initialRosanaRole = 'commenter',
+  initialProductRoles = ['commenter'],
   initialRole = '',
   initialPermissions = {},
   permissionEntitlements = {},
@@ -35,6 +36,7 @@ export default function GroupMemberDialog({
   const [query, setQuery] = useState('')
   const [selectedUser, setSelectedUser] = useState(null)
   const [rosanaRole, setRosanaRole] = useState(initialRosanaRole)
+  const [productRoles, setProductRoles] = useState(initialProductRoles)
   const [organizationalRole, setOrganizationalRole] = useState(initialRole)
   const [permissions, setPermissions] = useState(initialPermissions)
 
@@ -44,12 +46,13 @@ export default function GroupMemberDialog({
         setQuery('')
         setSelectedUser(null)
         setRosanaRole(initialRosanaRole)
+        setProductRoles(initialProductRoles)
         setOrganizationalRole(initialRole)
         setPermissions(initialPermissions)
       }
     }
     resetForm()
-  }, [isOpen, initialRosanaRole, initialRole, initialPermissions])
+  }, [isOpen, initialRosanaRole, initialProductRoles, initialRole, initialPermissions])
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -70,8 +73,8 @@ export default function GroupMemberDialog({
   function handleSubmit(event) {
     event.preventDefault()
     onSubmit(mode === 'invite'
-      ? { userId: selectedUser.id, organizationalRole: organizationalRole.trim(), rosanaRole, permissions }
-      : { organizationalRole: organizationalRole.trim(), rosanaRole, permissions })
+      ? { userId: selectedUser.id, organizationalRole: organizationalRole.trim(), rosanaRole, productRoles, permissions }
+      : { organizationalRole: organizationalRole.trim(), rosanaRole, productRoles, permissions })
   }
 
   return (
@@ -106,17 +109,20 @@ export default function GroupMemberDialog({
 
         {(mode === 'edit' || mode === 'invite') && (
           <label className="editor-field">
-            <span className="label">Rosana Role</span>
-            <select
-              value={rosanaRole}
-              onChange={(event) => setRosanaRole(event.target.value)}
-              disabled={!canEditRosanaRole}
-            >
-              <option value="financial_admin">Financial Admin</option>
-              <option value="technical_admin">Technical Admin</option>
-              <option value="technical_user">Technical User</option>
-              <option value="commenter">Commenter</option>
-            </select>
+            <span className="label">Product roles</span>
+            {['financial_admin', 'technical_admin', 'technical_user', 'commenter'].map((role) => (
+              <label className="permission-option" key={role}>
+                <input
+                  type="checkbox"
+                  checked={productRoles.includes(role)}
+                  onChange={(event) => setProductRoles((current) => event.target.checked
+                    ? [...new Set([...current, role])]
+                    : current.filter((item) => item !== role))}
+                  disabled={!canEditRosanaRole}
+                />
+                {role.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}
+              </label>
+            ))}
             {!canEditRosanaRole && <span className="text-sm">Only the group administrator can assign this role.</span>}
           </label>
         )}

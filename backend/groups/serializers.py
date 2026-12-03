@@ -6,7 +6,7 @@ from geo.models import Jcode
 from geo.serializers import JcodeSerializer
 from notifications.models import Notification
 
-from .models import Group, Membership, RosanaRole, group_creates_cycle
+from .models import Group, Membership, RosanaRole, OrganizationalRole, MembershipStatus, group_creates_cycle
 from .permissions import GROUP_PERMISSION_CODES, default_group_permissions, normalize_group_permissions
 
 
@@ -77,11 +77,36 @@ class MembershipSerializer(serializers.ModelSerializer):
     group = serializers.PrimaryKeyRelatedField(read_only=True)
     organizational_roles = serializers.ListField(source='roles', default=list)
     permissions = serializers.JSONField(default=default_group_permissions)
+    product_roles = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Membership
-        fields = ['id', 'group', 'user', 'rosana_role', 'organizational_roles', 'permissions', 'created_at', 'modified_at']
+        fields = [
+            'id', 'group', 'user', 'rosana_role', 'product_roles',
+            'is_financial_admin', 'is_technical_admin', 'is_technical_user', 'is_commenter',
+            'organizational_title', 'organizational_role', 'status',
+            'organizational_roles', 'permissions', 'created_at', 'modified_at',
+        ]
         read_only_fields = ['id', 'group', 'user', 'created_at', 'modified_at']
+
+    def get_product_roles(self, obj):
+        roles = []
+        if obj.is_financial_admin:
+            roles.append(RosanaRole.FINANCIAL_ADMIN)
+        if obj.is_technical_admin:
+            roles.append(RosanaRole.TECHNICAL_ADMIN)
+        if obj.is_technical_user:
+            roles.append(RosanaRole.TECHNICAL_USER)
+        if obj.is_commenter or obj.is_technical_admin or obj.is_technical_user:
+            roles.append(RosanaRole.COMMENTER)
+        return roles
+
+    def validate(self, attrs):
+        if attrs.get('is_technical_admin', getattr(self.instance, 'is_technical_admin', False)) or attrs.get(
+            'is_technical_user', getattr(self.instance, 'is_technical_user', False)
+        ):
+            attrs['is_commenter'] = True
+        return attrs
 
     def validate_organizational_roles(self, value):
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
@@ -115,6 +140,10 @@ class GroupInviteSerializer(serializers.Serializer):
 
     user_id = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), source='user', write_only=True)
     rosana_role = serializers.ChoiceField(choices=RosanaRole.choices, default=RosanaRole.COMMENTER)
+    is_financial_admin = serializers.BooleanField(default=False)
+    is_technical_admin = serializers.BooleanField(default=False)
+    is_technical_user = serializers.BooleanField(default=False)
+    is_commenter = serializers.BooleanField(default=True)
     organizational_roles = serializers.ListField(source='roles', default=list)
     permissions = serializers.JSONField(default=default_group_permissions)
 
@@ -149,6 +178,14 @@ class GroupInviteSerializer(serializers.Serializer):
             user=self.validated_data['user'],
             notification_type=Notification.Type.GROUP_INVITE,
             rosana_role=self.validated_data['rosana_role'],
+            is_financial_admin=self.validated_data['is_financial_admin'],
+            is_technical_admin=self.validated_data['is_technical_admin'],
+            is_technical_user=self.validated_data['is_technical_user'],
+            is_commenter=(
+                self.validated_data['is_commenter']
+                or self.validated_data['is_technical_admin']
+                or self.validated_data['is_technical_user']
+            ),
             roles=self.validated_data['roles'],
             permissions=self.validated_data['permissions'],
         )
@@ -187,6 +224,14 @@ class GroupMemberSerializer(serializers.Serializer):
     email = serializers.EmailField()
     group_admin_status = serializers.ChoiceField(choices=['admin', 'member'])
     rosana_role = serializers.ChoiceField(choices=RosanaRole.choices)
+    product_roles = serializers.ListField(child=serializers.ChoiceField(choices=RosanaRole.choices), default=list)
+    is_financial_admin = serializers.BooleanField(default=False)
+    is_technical_admin = serializers.BooleanField(default=False)
+    is_technical_user = serializers.BooleanField(default=False)
+    is_commenter = serializers.BooleanField(default=True)
+    organizational_title = serializers.CharField(allow_blank=True)
+    organizational_role = serializers.ChoiceField(choices=OrganizationalRole.choices)
+    status = serializers.ChoiceField(choices=MembershipStatus.choices)
     organizational_roles = serializers.ListField(child=serializers.CharField(), default=list)
     permissions = serializers.JSONField()
     permission_entitlements = serializers.JSONField()

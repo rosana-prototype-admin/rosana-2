@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from django.utils import timezone
 
-from groups.models import Group, Membership, RosanaRole
+from groups.models import Group, Membership, RosanaRole, MembershipStatus
 
 from .models import PlanFeature, SubscriptionSeatType, SubscriptionStatus, UserSubscription
 
@@ -25,6 +25,47 @@ class EntitlementContext:
     rosana_role: str | None
     has_technical_seat: bool
     access_state: str
+    product_roles: frozenset = frozenset()
+
+
+def effective_product_roles(membership=None, *, is_group_admin=False):
+    """Return the independently assigned product roles for a membership.
+
+    The legacy single-role value is used as a compatibility fallback for
+    unsaved/old records. Technical roles always include Commenter.
+    """
+    if is_group_admin:
+        return frozenset({RosanaRole.TECHNICAL_ADMIN, RosanaRole.COMMENTER})
+    if membership is None or membership.status != MembershipStatus.GOOD_STANDING:
+        return frozenset()
+
+    roles = set()
+    if membership.is_financial_admin:
+        roles.add(RosanaRole.FINANCIAL_ADMIN)
+    if membership.is_technical_admin:
+        roles.add(RosanaRole.TECHNICAL_ADMIN)
+    if membership.is_technical_user:
+        roles.add(RosanaRole.TECHNICAL_USER)
+    if membership.is_commenter:
+        roles.add(RosanaRole.COMMENTER)
+
+    if not roles or roles == {RosanaRole.COMMENTER} and membership.rosana_role != RosanaRole.COMMENTER:
+        roles.add(membership.rosana_role)
+        if membership.rosana_role in {RosanaRole.TECHNICAL_ADMIN, RosanaRole.TECHNICAL_USER}:
+            roles.add(RosanaRole.COMMENTER)
+    return frozenset(roles)
+
+
+def _primary_product_role(product_roles):
+    for role in (
+        RosanaRole.TECHNICAL_ADMIN,
+        RosanaRole.FINANCIAL_ADMIN,
+        RosanaRole.TECHNICAL_USER,
+        RosanaRole.COMMENTER,
+    ):
+        if role in product_roles:
+            return role
+    return None
 
 
 def is_platform_admin(user):
@@ -115,9 +156,11 @@ def subscription_access_state(subscription, now=None):
 
 def _organization_membership(user, group):
     if group.admin_id == user.pk:
-        return None, RosanaRole.TECHNICAL_ADMIN
+        roles = effective_product_roles(is_group_admin=True)
+        return None, _primary_product_role(roles), roles
     membership = Membership.objects.filter(group=group, user=user).first()
-    return membership, membership.rosana_role if membership else None
+    roles = effective_product_roles(membership)
+    return membership, _primary_product_role(roles), roles
 
 
 def entitlement_context(user, group=None):
@@ -129,16 +172,19 @@ def entitlement_context(user, group=None):
             return EntitlementContext(user, group, None, None, False, AccessState.UNLICENSED)
         organization = top_level_group(group)
         subscription = subscription_for_group(group)
-        membership, role = _organization_membership(user, group)
+        membership, role, product_roles = _organization_membership(user, group)
         if role is None and organization != group:
-            membership, role = _organization_membership(user, organization)
+            membership, role, product_roles = _organization_membership(user, organization)
         if role is None:
             return EntitlementContext(user, group, subscription, None, False, AccessState.UNLICENSED)
         seat = subscription and subscription.seats.filter(
             user=user, released_at__isnull=True,
             seat_type__in=[SubscriptionSeatType.TECHNICAL_USER, SubscriptionSeatType.TECHNICAL_ADMIN],
         ).exists()
-        return EntitlementContext(user, organization, subscription, role, seat, subscription_access_state(subscription))
+        return EntitlementContext(
+            user, organization, subscription, role, seat,
+            subscription_access_state(subscription), product_roles,
+        )
 
     memberships = Membership.objects.filter(user=user).select_related('group')
     for membership in memberships:
@@ -177,9 +223,9 @@ def user_entitlement_plan_codes(user):
         if (
             context.access_state == AccessState.ACTIVE
             and context.subscription.plan_code
-            and context.rosana_role in {RosanaRole.TECHNICAL_ADMIN, RosanaRole.TECHNICAL_USER}
+            and ({RosanaRole.TECHNICAL_ADMIN, RosanaRole.TECHNICAL_USER} & context.product_roles)
             and (
-                context.rosana_role == RosanaRole.TECHNICAL_ADMIN
+                RosanaRole.TECHNICAL_ADMIN in context.product_roles
                 or context.has_technical_seat
             )
         )
@@ -200,7 +246,7 @@ def can_use_feature(user, feature_code, group=None):
     if is_platform_admin(user):
         return True
 
-    role = context.rosana_role
+    roles = context.product_roles
     role_features = {
         'view_existing': {RosanaRole.FINANCIAL_ADMIN, RosanaRole.TECHNICAL_ADMIN, RosanaRole.TECHNICAL_USER, RosanaRole.COMMENTER},
         'comment': {RosanaRole.FINANCIAL_ADMIN, RosanaRole.TECHNICAL_ADMIN, RosanaRole.COMMENTER},
@@ -210,9 +256,9 @@ def can_use_feature(user, feature_code, group=None):
         'manage_groups': {RosanaRole.TECHNICAL_ADMIN},
         'delete_resources': {RosanaRole.TECHNICAL_ADMIN},
     }
-    if role not in role_features.get(feature_code, set()):
+    if not roles.intersection(role_features.get(feature_code, set())):
         return False
-    if feature_code == 'analyze' and role == RosanaRole.TECHNICAL_USER and not context.has_technical_seat:
+    if feature_code == 'analyze' and RosanaRole.TECHNICAL_ADMIN not in roles and not context.has_technical_seat:
         return False
     return plan_feature_enabled(context.subscription, feature_code)
 
@@ -228,7 +274,7 @@ def feature_denial_message(user, feature_code, group=None):
         return 'This subscription has restricted access because it has not been renewed.'
     if context.access_state in {AccessState.EXPIRED_LOCKED, AccessState.ARCHIVE_DUE}:
         return 'This organization account is locked pending subscription renewal.'
-    if feature_code == 'analyze' and context.rosana_role == RosanaRole.TECHNICAL_USER and not context.has_technical_seat:
+    if feature_code == 'analyze' and RosanaRole.TECHNICAL_ADMIN not in context.product_roles and not context.has_technical_seat:
         return 'A Technical User seat is required before you can analyze or modify technical records.'
     role_features = {
         'view_existing': {RosanaRole.FINANCIAL_ADMIN, RosanaRole.TECHNICAL_ADMIN, RosanaRole.TECHNICAL_USER, RosanaRole.COMMENTER},
@@ -239,8 +285,8 @@ def feature_denial_message(user, feature_code, group=None):
         'manage_groups': {RosanaRole.TECHNICAL_ADMIN},
         'delete_resources': {RosanaRole.TECHNICAL_ADMIN},
     }
-    if context.rosana_role not in role_features.get(feature_code, set()):
-        return 'Your Rosana Role does not include this feature.'
+    if not context.product_roles.intersection(role_features.get(feature_code, set())):
+        return 'Your assigned product roles do not include this feature.'
     return 'Your subscription plan does not include this feature.'
 
 
@@ -256,12 +302,12 @@ def can_view_existing(user, group=None):
         return True
     if is_platform_admin(user):
         return True
-    if context.rosana_role not in {
+    if not context.product_roles.intersection({
         RosanaRole.FINANCIAL_ADMIN,
         RosanaRole.TECHNICAL_ADMIN,
         RosanaRole.TECHNICAL_USER,
         RosanaRole.COMMENTER,
-    }:
+    }):
         return False
     if context.access_state == AccessState.EXPIRED_GRACE:
         return True
@@ -275,10 +321,10 @@ def can_view_billing(user, group=None):
     context = entitlement_context(user, group)
     if is_platform_admin(user):
         return True
-    return context.rosana_role in {
+    return bool(context.product_roles.intersection({
         RosanaRole.FINANCIAL_ADMIN,
         RosanaRole.TECHNICAL_ADMIN,
-    }
+    }))
 
 
 def can_change_billing(user, group=None):
@@ -286,7 +332,7 @@ def can_change_billing(user, group=None):
     context = entitlement_context(user, group)
     if is_platform_admin(user):
         return True
-    if context.rosana_role != RosanaRole.FINANCIAL_ADMIN:
+    if RosanaRole.FINANCIAL_ADMIN not in context.product_roles:
         return False
     return context.access_state != AccessState.ARCHIVE_DUE
 
@@ -297,6 +343,6 @@ def can_manage_seats(user, group=None):
     if is_platform_admin(user):
         return True
     return (
-        context.rosana_role == RosanaRole.TECHNICAL_ADMIN
+        RosanaRole.TECHNICAL_ADMIN in context.product_roles
         and context.access_state == AccessState.ACTIVE
     )

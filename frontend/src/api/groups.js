@@ -56,10 +56,14 @@ export async function restoreGroup(id) {
 
 // Sends a pending invitation (Notification) rather than adding the member
 // directly -- the invitee must accept it before a Membership is created.
-export async function inviteGroupMember(groupId, { userId, rosanaRole, organizationalRoles, permissions }) {
+export async function inviteGroupMember(groupId, { userId, rosanaRole, productRoles, organizationalRoles, permissions }) {
   const { data } = await client.post(`/groups/${groupId}/invite/`, {
     user_id: userId,
     rosana_role: rosanaRole,
+    is_financial_admin: productRoles.includes('financial_admin'),
+    is_technical_admin: productRoles.includes('technical_admin'),
+    is_technical_user: productRoles.includes('technical_user'),
+    is_commenter: productRoles.includes('commenter'),
     organizational_roles: organizationalRoles,
     permissions,
   })
@@ -76,9 +80,13 @@ export async function leaveGroup(groupId) {
   await client.post(`/groups/${groupId}/leave/`)
 }
 
-export async function changeGroupMemberRoles(groupId, userId, rosanaRole, organizationalRoles, permissions) {
+export async function changeGroupMemberRoles(groupId, userId, rosanaRole, productRoles, organizationalRoles, permissions) {
   const { data } = await client.patch(`/groups/${groupId}/members/${userId}/`, {
     rosana_role: rosanaRole,
+    is_financial_admin: productRoles.includes('financial_admin'),
+    is_technical_admin: productRoles.includes('technical_admin'),
+    is_technical_user: productRoles.includes('technical_user'),
+    is_commenter: productRoles.includes('commenter'),
     organizational_roles: organizationalRoles,
     permissions,
   })

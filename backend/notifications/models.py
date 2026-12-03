@@ -33,6 +33,10 @@ class Notification(models.Model):
         choices=RosanaRole.choices,
         default=RosanaRole.COMMENTER,
     )
+    is_financial_admin = models.BooleanField(default=False)
+    is_technical_admin = models.BooleanField(default=False)
+    is_technical_user = models.BooleanField(default=False)
+    is_commenter = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     modified_at = models.DateTimeField(auto_now=True)
 

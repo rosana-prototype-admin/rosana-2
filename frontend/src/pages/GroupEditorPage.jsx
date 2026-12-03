@@ -251,7 +251,7 @@ export default function GroupEditorPage() {
   const canDeleteMembers = Boolean(canManage || currentMember?.permissions?.delete_user)
   const blankPermissions = useMemo(() => ({}), [])
 
-  async function handleSubmitMemberDialog({ userId, rosanaRole, organizationalRole, permissions }) {
+  async function handleSubmitMemberDialog({ userId, rosanaRole, productRoles, organizationalRole, permissions }) {
     setMemberDialogError('')
     setIsSubmittingMember(true)
     try {
@@ -259,6 +259,7 @@ export default function GroupEditorPage() {
         await inviteGroupMember(id, {
           userId,
           rosanaRole,
+          productRoles,
           organizationalRoles: organizationalRole ? [organizationalRole] : [],
           permissions: canEditPermissions ? permissions : {},
         })
@@ -271,6 +272,7 @@ export default function GroupEditorPage() {
           id,
           selectedMember.id,
           rosanaRole,
+          productRoles,
           organizationalRole ? [organizationalRole] : [],
           canEditPermissions ? permissions : {},
         )
@@ -604,6 +606,7 @@ export default function GroupEditorPage() {
         groupId={id}
         memberLabel={selectedMember ? memberLabel(selectedMember) : ''}
         initialRosanaRole={memberDialogMode === 'edit' ? (selectedMember?.rosana_role ?? 'commenter') : 'commenter'}
+        initialProductRoles={memberDialogMode === 'edit' ? (selectedMember?.product_roles ?? [selectedMember?.rosana_role ?? 'commenter']) : ['commenter']}
         initialRole={memberDialogMode === 'edit' ? (selectedMember?.organizational_roles[0] ?? '') : ''}
         initialPermissions={memberDialogMode === 'edit' ? (selectedMember?.permissions ?? blankPermissions) : blankPermissions}
         permissionEntitlements={selectedMember?.permission_entitlements ?? {}}

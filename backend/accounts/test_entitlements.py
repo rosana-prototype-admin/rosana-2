@@ -5,13 +5,14 @@ from django.utils import timezone
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from groups.models import Group, Membership, RosanaRole
+from groups.models import Group, Membership, RosanaRole, MembershipStatus
 
 from .entitlements import (
     AccessState,
     can_use_feature,
     feature_denial_message,
     can_view_existing,
+    can_view_billing,
     entitlement_context,
     subscription_access_state,
 )
@@ -115,6 +116,36 @@ class EntitlementEngineTests(TestCase):
         self.assertIn('renewal grace period', feature_denial_message(
             self.technical_user, 'analyze', self.organization,
         ))
+
+    def test_product_roles_are_combinable_and_technical_roles_include_commenter(self):
+        combined = User.objects.create_user(username='combined', email='combined@example.com', password='pw')
+        Membership.objects.create(
+            group=self.organization,
+            user=combined,
+            is_financial_admin=True,
+            is_technical_admin=True,
+            is_commenter=False,
+        )
+        context = entitlement_context(combined, self.organization)
+        self.assertEqual(
+            context.product_roles,
+            frozenset({RosanaRole.FINANCIAL_ADMIN, RosanaRole.TECHNICAL_ADMIN, RosanaRole.COMMENTER}),
+        )
+        self.assertTrue(can_view_billing(combined, self.organization))
+        self.assertTrue(can_use_feature(combined, 'analyze', self.organization))
+        self.assertTrue(can_use_feature(combined, 'comment', self.organization))
+
+    def test_financial_admin_alone_cannot_analyze(self):
+        financial = User.objects.create_user(username='financial', email='financial@example.com', password='pw')
+        Membership.objects.create(
+            group=self.organization, user=financial, is_financial_admin=True, is_commenter=False,
+        )
+        self.assertTrue(can_view_billing(financial, self.organization))
+        self.assertFalse(can_use_feature(financial, 'analyze', self.organization))
+
+    def test_non_good_standing_membership_has_no_product_entitlement(self):
+        self.technical_user.memberships.update(status=MembershipStatus.ARCHIVED)
+        self.assertFalse(can_use_feature(self.technical_user, 'analyze', self.organization))
 
 
 class EntitlementEndpointTests(APITestCase):

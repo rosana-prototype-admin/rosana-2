@@ -13,6 +13,31 @@ class RosanaRole(models.TextChoices):
     COMMENTER = 'commenter', 'Commenter'
 
 
+class OrganizationalRole(models.TextChoices):
+    BUDGET_FINANCE = 'budget_finance', 'Budget / Finance'
+    ELECTED_OFFICIAL = 'elected_official', 'Elected Official'
+    EMERGENCY_MEDICAL_SERVICE = 'emergency_medical_service', 'Emergency Medical Service'
+    ENGINEERING = 'engineering', 'Engineering'
+    EXECUTIVE_ADMINISTRATOR = 'executive_administrator', 'Executive / Administrator'
+    FIRE_SERVICE = 'fire_service', 'Fire Service'
+    LAW_ENFORCEMENT = 'law_enforcement', 'Law Enforcement'
+    PLANNING = 'planning', 'Planning'
+    PUBLIC_HEALTH = 'public_health', 'Public Health'
+    PUBLIC_WORKS = 'public_works', 'Public Works'
+    ADVISORY_GROUP_MEMBER = 'advisory_group_member', 'Advisory Group Member'
+    EXTERNAL_STAKEHOLDER = 'external_stakeholder', 'External Stakeholder'
+    OTHER = 'other', 'Other'
+    UNSPECIFIED = 'unspecified', 'Unspecified'
+
+
+class MembershipStatus(models.TextChoices):
+    GOOD_STANDING = 'good_standing', 'Good Standing'
+    WATCH_CONCERN = 'watch_concern', 'Watch / Concern'
+    ARCHIVED = 'archived', 'Archived'
+    BANNED_HUMAN = 'banned_human', 'Banned Human'
+    BANNED_BOT = 'banned_bot', 'Banned Bot'
+
+
 def group_creates_cycle(group_pk, candidate_parent):
     """Would setting candidate_parent as group_pk's parent create a cycle?"""
     ancestor = candidate_parent
@@ -151,6 +176,24 @@ class Membership(models.Model):
         choices=RosanaRole.choices,
         default=RosanaRole.COMMENTER,
     )
+    # Product roles are intentionally independent flags: a user can be both a
+    # Financial Admin and Technical Admin, for example. rosana_role remains as
+    # a compatibility field for older clients and historical notifications.
+    is_financial_admin = models.BooleanField(default=False)
+    is_technical_admin = models.BooleanField(default=False)
+    is_technical_user = models.BooleanField(default=False)
+    is_commenter = models.BooleanField(default=True)
+    organizational_title = models.CharField(max_length=120, blank=True)
+    organizational_role = models.CharField(
+        max_length=40,
+        choices=OrganizationalRole.choices,
+        default=OrganizationalRole.UNSPECIFIED,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=MembershipStatus.choices,
+        default=MembershipStatus.GOOD_STANDING,
+    )
     roles = models.JSONField(default=list, blank=True)
     permissions = models.JSONField(default=default_group_permissions, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -164,3 +207,19 @@ class Membership(models.Model):
 
     def __str__(self):
         return f'{self.user_id} in {self.group_id}'
+
+    def save(self, *args, **kwargs):
+        # Existing callers still send the single legacy role. Translate it
+        # only when no explicit product role has been assigned yet.
+        if (
+            not self.is_financial_admin
+            and not self.is_technical_admin
+            and not self.is_technical_user
+            and self.rosana_role != RosanaRole.COMMENTER
+        ):
+            self.is_financial_admin = self.rosana_role == RosanaRole.FINANCIAL_ADMIN
+            self.is_technical_admin = self.rosana_role == RosanaRole.TECHNICAL_ADMIN
+            self.is_technical_user = self.rosana_role == RosanaRole.TECHNICAL_USER
+        if self.is_technical_admin or self.is_technical_user:
+            self.is_commenter = True
+        super().save(*args, **kwargs)

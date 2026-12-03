@@ -39,7 +39,7 @@ def _group_members(group):
     """Flatten group members with system and organizational roles separated."""
     permission_entitlements = group_permission_entitlements(group)
 
-    def _entry(user, group_admin_status, rosana_role='commenter', organizational_roles=None, permissions=None, permissions_locked=False):
+    def _entry(user, group_admin_status, rosana_role='commenter', organizational_roles=None, permissions=None, permissions_locked=False, membership=None):
         assigned_permissions = permissions if permissions is not None else default_group_permissions()
         return {
             'id': user.id,
@@ -49,6 +49,17 @@ def _group_members(group):
             'email': user.email,
             'group_admin_status': group_admin_status,
             'rosana_role': rosana_role,
+            'product_roles': (
+                ['technical_admin', 'commenter'] if group_admin_status == 'admin' else
+                MembershipSerializer(membership).get_product_roles(membership)
+            ),
+            'is_financial_admin': bool(membership and membership.is_financial_admin),
+            'is_technical_admin': bool(membership and membership.is_technical_admin) or group_admin_status == 'admin',
+            'is_technical_user': bool(membership and membership.is_technical_user),
+            'is_commenter': True if group_admin_status == 'admin' else bool(membership and membership.is_commenter),
+            'organizational_title': membership.organizational_title if membership else '',
+            'organizational_role': membership.organizational_role if membership else 'unspecified',
+            'status': membership.status if membership else 'good_standing',
             'organizational_roles': organizational_roles or [],
             'permissions': assigned_permissions,
             'permission_entitlements': permission_entitlements,
@@ -64,6 +75,7 @@ def _group_members(group):
             membership.rosana_role,
             membership.roles,
             membership.permissions,
+            membership=membership,
         )
         for membership in group.memberships.select_related('user')
     ]
@@ -159,11 +171,11 @@ class GroupViewSet(viewsets.ModelViewSet):
             raise PermissionDenied('You do not have permission to invite users to this group.')
         serializer = GroupInviteSerializer(data=request.data, context={'group': group})
         serializer.is_valid(raise_exception=True)
-        if (
-            serializer.validated_data['rosana_role'] != 'commenter'
-            and request.user.pk != group.admin_id
-            and not is_platform_admin(request.user)
-        ):
+        assigning_product_role = any(
+            serializer.validated_data.get(field)
+            for field in ('is_financial_admin', 'is_technical_admin', 'is_technical_user')
+        ) or serializer.validated_data['rosana_role'] != 'commenter'
+        if assigning_product_role and request.user.pk != group.admin_id:
             raise PermissionDenied('Only the group administrator may assign a Rosana Role during invitation.')
         if any(serializer.validated_data['permissions'].values()) and not has_group_permission(
             request.user, group, 'change_user_permissions'
@@ -228,10 +240,13 @@ class GroupViewSet(viewsets.ModelViewSet):
         if not has_group_permission(request.user, group, 'change_user_permissions'):
             raise PermissionDenied('You do not have permission to edit member permissions.')
         requested_rosana_role = request.data.get('rosana_role', membership.rosana_role)
+        assigning_product_role = any(
+            request.data.get(field, getattr(membership, field))
+            for field in ('is_financial_admin', 'is_technical_admin', 'is_technical_user')
+        ) or requested_rosana_role != membership.rosana_role
         if (
-            requested_rosana_role != membership.rosana_role
+            assigning_product_role
             and request.user.pk != group.admin_id
-            and not is_platform_admin(request.user)
         ):
             raise PermissionDenied('Only the group administrator may change organization roles.')
         serializer = MembershipSerializer(membership, data=request.data, partial=True)

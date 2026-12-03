@@ -59,12 +59,19 @@ class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, view
             roles = notification.roles if notification.notification_type == Notification.Type.GROUP_INVITE else []
             group_permissions = notification.permissions if notification.notification_type == Notification.Type.GROUP_INVITE else {}
             rosana_role = notification.rosana_role if notification.notification_type == Notification.Type.GROUP_INVITE else RosanaRole.COMMENTER
+            product_role_values = {
+                'is_financial_admin': notification.is_financial_admin if notification.notification_type == Notification.Type.GROUP_INVITE else False,
+                'is_technical_admin': notification.is_technical_admin if notification.notification_type == Notification.Type.GROUP_INVITE else False,
+                'is_technical_user': notification.is_technical_user if notification.notification_type == Notification.Type.GROUP_INVITE else False,
+                'is_commenter': notification.is_commenter if notification.notification_type == Notification.Type.GROUP_INVITE else True,
+            }
             Membership.objects.create(
                 group=group,
                 user=target_user,
                 rosana_role=rosana_role,
                 roles=roles,
                 permissions=group_permissions,
+                **product_role_values,
             )
 
         notification.status = new_status
