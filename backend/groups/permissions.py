@@ -109,6 +109,23 @@ GROUP_PERMISSION_DEFINITIONS = [
 ]
 GROUP_PERMISSION_CODES = tuple(item['code'] for item in GROUP_PERMISSION_DEFINITIONS)
 
+GOVERNANCE_PERMISSION_CODES = {
+    'change_user_permissions',
+}
+BILLING_PERMISSION_CODES = {
+    'change_billing_address',
+    'change_subscription_plan',
+    'change_payment_details',
+}
+
+for _definition in GROUP_PERMISSION_DEFINITIONS:
+    if _definition['code'] in GOVERNANCE_PERMISSION_CODES:
+        _definition['permission_type'] = 'governance_delegation'
+    elif _definition['code'] in BILLING_PERMISSION_CODES:
+        _definition['permission_type'] = 'billing_capability'
+    else:
+        _definition['permission_type'] = 'product_capability'
+
 GROUP_PERMISSION_FEATURES = {
     'add_new_user': 'manage_users',
     'approve_new_user': 'manage_users',
@@ -226,8 +243,21 @@ def has_group_permission(user, group, permission_code):
         subscription = subscription_for_group(group)
         return subscription is None or subscription_access_state(subscription) == 'active'
     feature_code = GROUP_PERMISSION_FEATURES.get(permission_code)
-    if feature_code and not has_group_feature(user, group, feature_code):
-        return False
+    if feature_code:
+        if permission_code in GOVERNANCE_PERMISSION_CODES:
+            # Governance delegation is not itself a product role. It still
+            # requires an active subscription and the plan's user-management
+            # feature, but it must not grant technical or billing abilities.
+            from accounts.entitlements import AccessState, plan_feature_enabled, subscription_access_state, subscription_for_group
+
+            subscription = subscription_for_group(group)
+            if subscription is not None and (
+                subscription_access_state(subscription) != AccessState.ACTIVE
+                or not plan_feature_enabled(subscription, feature_code)
+            ):
+                return False
+        elif not has_group_feature(user, group, feature_code):
+            return False
     if is_admin(user, group):
         return True
     membership = group.memberships.filter(user_id=user.pk).only('permissions').first()

@@ -10,6 +10,7 @@ from accounts.models import AuditEvent, Plan, PlanFeature, User, UserSubscriptio
 from geo.models import Jcode
 
 from .models import Group, Membership, RosanaRole
+from .permissions import has_group_permission
 
 
 class GroupsTestCase(APITestCase):
@@ -379,6 +380,25 @@ class SubscribedGroupEntitlementTests(GroupsTestCase):
             format='json',
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_governance_delegation_does_not_require_a_technical_product_role(self):
+        PlanFeature.objects.create(plan=self.plan, feature_code='analyze')
+        Membership.objects.create(
+            user=self.other,
+            group=self.group,
+            permissions={'change_user_permissions': True},
+        )
+        self.assertTrue(has_group_permission(self.other, self.group, 'change_user_permissions'))
+        self.assertFalse(has_group_permission(self.other, self.group, 'create_modify_opportunity'))
+
+    def test_billing_permission_does_not_grant_billing_role_access(self):
+        PlanFeature.objects.create(plan=self.plan, feature_code='manage_billing')
+        Membership.objects.create(
+            user=self.other,
+            group=self.group,
+            permissions={'change_subscription_plan': True},
+        )
+        self.assertFalse(has_group_permission(self.other, self.group, 'change_subscription_plan'))
 
     def test_group_admin_can_edit_member_role_without_plan_manage_users_feature(self):
         target = User.objects.create_user(username='target', email='target@example.com', password='pw')
