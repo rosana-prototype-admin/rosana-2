@@ -1,5 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.core.exceptions import ValidationError
+from io import StringIO
+import json
 from datetime import timedelta
 
 from django.utils import timezone
@@ -319,6 +321,47 @@ class GroupCrudTests(GroupsTestCase):
         self.client.force_authenticate(user=self.other)
         response = self.client.patch(f'/api/groups/{group.pk}/', {'name': 'Hacked'})
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class ExistingPermissionMigrationTests(GroupsTestCase):
+    def test_dry_run_reports_explicit_role_mapping_without_writing(self):
+        membership = Membership.objects.create(
+            user=self.other,
+            group=Group.objects.create(name='Migration group', admin=self.admin),
+            rosana_role=RosanaRole.TECHNICAL_USER,
+            is_technical_user=False,
+            is_commenter=False,
+        )
+        Membership.objects.filter(pk=membership.pk).update(is_technical_user=False, is_commenter=False)
+        membership.refresh_from_db()
+
+        output = StringIO()
+        from django.core.management import call_command
+        call_command('migrate_existing_permissions', stdout=output)
+
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['mode'], 'dry-run')
+        self.assertGreaterEqual(report['summary']['roles_assigned'], 1)
+        membership.refresh_from_db()
+        self.assertFalse(membership.is_technical_user)
+
+    def test_apply_assigns_roles_from_legacy_role(self):
+        membership = Membership.objects.create(
+            user=self.other,
+            group=Group.objects.create(name='Apply group', admin=self.admin),
+            rosana_role=RosanaRole.FINANCIAL_ADMIN,
+            is_financial_admin=False,
+            is_commenter=False,
+        )
+        Membership.objects.filter(pk=membership.pk).update(is_financial_admin=False, is_commenter=False)
+
+        output = StringIO()
+        from django.core.management import call_command
+        call_command('migrate_existing_permissions', '--apply', stdout=output)
+
+        membership.refresh_from_db()
+        self.assertTrue(membership.is_financial_admin)
+        self.assertTrue(membership.is_commenter)
 
 
 class SubscribedGroupEntitlementTests(GroupsTestCase):
