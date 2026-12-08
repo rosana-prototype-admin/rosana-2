@@ -62,7 +62,7 @@ export default function AppHeader() {
   return (
     <header className="app-header">
       <Link to="/" className="app-header-brand">
-        Rosanå
+        Rosåna
       </Link>
       <nav className="app-header-nav">
         <Link to="/opportunities">Opportunities</Link>
