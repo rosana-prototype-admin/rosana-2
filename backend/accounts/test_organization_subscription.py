@@ -98,6 +98,25 @@ class OrganizationSubscriptionWorkflowTests(APITestCase):
         self.assertEqual(response.data['subscription']['id'], other_subscription.pk)
         self.assertTrue(response.data['can_view_billing'])
 
+    def test_platform_superuser_entitlement_display_uses_subscription_lifecycle(self):
+        platform_admin = User.objects.create_superuser(
+            username='entitlement-platform-admin',
+            email='entitlement-platform-admin@example.com',
+            password='pw',
+        )
+        self.subscription.ends_at = timezone.now() + timedelta(days=5)
+        self.subscription.save(update_fields=['ends_at'])
+
+        self.client.force_authenticate(user=platform_admin)
+        response = self.client.get(reverse('my-entitlements'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        record = next(item for item in response.data['entitlements'] if item['group_id'] == self.organization.pk)
+        self.assertEqual(record['access_state'], 'active')
+        self.assertEqual(record['organization_id'], self.organization.pk)
+        self.assertTrue(record['is_platform_admin'])
+        self.assertEqual(record['features']['analyze'], False)
+
     def test_commenter_can_view_basic_subscription_summary(self):
         self.client.force_authenticate(user=self.commenter)
         response = self.client.get(self.url())

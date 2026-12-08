@@ -15,7 +15,7 @@ from groups.models import Group
 from groups.permissions import has_group_permission
 from accounts.audit import record_admin_event
 from .email import send_verification_email
-from .entitlements import can_use_feature, entitlement_context, is_platform_admin
+from .entitlements import can_use_feature, entitlement_context, is_platform_admin, subscription_access_state
 from .lifecycle import subscription_lifecycle_banner
 from .models import DeactivationSource, User
 from .password_reset import send_password_reset_email
@@ -181,7 +181,19 @@ class MyEntitlementsView(APIView):
         records = []
         for group in groups:
             context = entitlement_context(request.user, group)
+            platform_admin = is_platform_admin(request.user)
+            # Platform administrators have virtual inspection access and do
+            # not receive a membership entitlement context. Use the group's
+            # subscription only for lifecycle display; feature permissions
+            # remain membership/subscription gated below.
             subscription = context.subscription
+            if subscription is None and platform_admin:
+                subscription = group.subscriptions.select_related('plan').order_by(
+                    '-starts_at', '-created_at'
+                ).first()
+            display_access_state = context.access_state
+            if platform_admin and context.rosana_role is None:
+                display_access_state = subscription_access_state(subscription)
             from groups.permissions import has_group_permission
             can_create_opportunity = can_use_feature(request.user, 'analyze', group)
             can_create_modify_project = can_use_feature(request.user, 'analyze', group)
@@ -199,17 +211,17 @@ class MyEntitlementsView(APIView):
             records.append({
                 'group_id': group.id,
                 'group_name': group.name,
-                'organization_id': context.group.id if context.group else None,
-                'organization_name': context.group.name if context.group else None,
+                'organization_id': context.group.id if context.group else group.id,
+                'organization_name': context.group.name if context.group else group.name,
                 'rosana_role': context.rosana_role,
                 'product_roles': sorted(context.product_roles),
                 'plan_code': subscription.plan_code if subscription else None,
                 'plan_name': subscription.plan.name if subscription and subscription.plan_id else None,
-                'access_state': context.access_state,
+                'access_state': display_access_state,
                 'automatic_renewal_status': subscription.automatic_renewal_status if subscription else 'not_applicable',
                 'lifecycle_banner': subscription_lifecycle_banner(subscription),
                 'has_technical_seat': context.has_technical_seat,
-                'is_platform_admin': is_platform_admin(request.user),
+                'is_platform_admin': platform_admin,
                 'features': {
                     code: can_use_feature(request.user, code, group)
                     for code in self.FEATURE_CODES
