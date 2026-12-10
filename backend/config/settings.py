@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'notifications',
     'cmfs',
     'crashdata',
+    'analytics',
 ]
 
 MIDDLEWARE = [

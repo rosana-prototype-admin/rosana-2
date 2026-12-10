@@ -1,0 +1,11 @@
+from django.urls import path
+
+from . import views
+
+
+urlpatterns = [
+    path('sites/<int:site_pk>/baselines/', views.SiteBaselineListCreateView.as_view(), name='site-baseline-list'),
+    path('baselines/<int:pk>/', views.BaselineDetailView.as_view(), name='baseline-detail'),
+    path('sites/<int:site_pk>/scenarios/', views.SiteScenarioListCreateView.as_view(), name='site-scenario-list'),
+    path('scenarios/<int:pk>/', views.ScenarioDetailView.as_view(), name='scenario-detail'),
+]

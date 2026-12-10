@@ -22,4 +22,5 @@ urlpatterns = [
     path('api/', include('notifications.urls')),
     path('api/', include('cmfs.urls')),
     path('api/', include('crashdata.urls')),
+    path('api/', include('analytics.urls')),
 ]

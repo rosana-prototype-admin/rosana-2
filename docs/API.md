@@ -55,6 +55,18 @@ These endpoints do not require authentication:
 - Jurisdictions: `/api/jcodes/` and `/api/country-codes/`
 - CMFs: `/api/cmfs/`
 - Crash/casualty conversion tables: `/api/crash-conversion-tables/`
+- Analytics foundation:
+  - `GET/POST /api/sites/<site-id>/baselines/` lists or creates versioned Site BCC baselines.
+  - `GET /api/baselines/<baseline-id>/` retrieves a baseline and its provenance.
+  - `GET/POST /api/sites/<site-id>/scenarios/` lists or evaluates P0 scenario runs.
+  - `GET /api/scenarios/<scenario-id>/` retrieves a stored result.
+
+The initial scenario operation accepts a baseline, one Strategy, and explicit
+`inputs`, for example `{"ir0": 0, "ir1": 1, "cmf0": 1, "cmf1": 0.8}`. It returns the
+full BCC/ACC/CCC/PCC tensors plus unavailable categories and warnings.
+`severity_only: true` enables the specified
+severity-only N conservation rule; it is not applied to prevention or combined
+strategies.
 
 ## Error handling
 

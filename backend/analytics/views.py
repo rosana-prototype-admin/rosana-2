@@ -1,0 +1,108 @@
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from projects.models import Site
+from projects.permissions import can_read, enforce_site_write_access
+
+from .models import BaselineDataset, ScenarioRun
+from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
+from .services import evaluate_p0
+
+
+class SiteScopedView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_site(self, request, site_pk):
+        site = get_object_or_404(
+            Site.objects.select_related('project__opportunity__lead_agency'), pk=site_pk
+        )
+        if not can_read(request.user, site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this Site.')
+        return site
+
+    def require_write(self, request, site):
+        enforce_site_write_access(request.user, site.get_opportunity())
+
+
+class SiteBaselineListCreateView(SiteScopedView):
+    def get(self, request, site_pk):
+        site = self.get_site(request, site_pk)
+        rows = BaselineDataset.objects.filter(site=site)
+        return Response(BaselineDatasetSerializer(rows, many=True).data)
+
+    def post(self, request, site_pk):
+        site = self.get_site(request, site_pk)
+        self.require_write(request, site)
+        serializer = BaselineDatasetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        baseline_data = dict(serializer.validated_data)
+        baseline_data.update(site=site, created_by=request.user, scope=BaselineDataset.Scope.SITE)
+        baseline = BaselineDataset(**baseline_data)
+        baseline.full_clean()
+        baseline.save()
+        return Response(BaselineDatasetSerializer(baseline).data, status=201)
+
+
+class BaselineDetailView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self, request, pk):
+        baseline = get_object_or_404(
+            BaselineDataset.objects.select_related('site__project__opportunity__lead_agency'), pk=pk
+        )
+        if baseline.site_id is None or not can_read(request.user, baseline.site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this baseline.')
+        return baseline
+
+    def get(self, request, pk):
+        return Response(BaselineDatasetSerializer(self.get_object(request, pk)).data)
+
+
+class SiteScenarioListCreateView(SiteScopedView):
+    def get(self, request, site_pk):
+        site = self.get_site(request, site_pk)
+        rows = ScenarioRun.objects.filter(site=site).select_related('baseline', 'strategy')
+        return Response(ScenarioRunSerializer(rows, many=True).data)
+
+    def post(self, request, site_pk):
+        site = self.get_site(request, site_pk)
+        self.require_write(request, site)
+        serializer = ScenarioRunSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        baseline = serializer.validated_data['baseline']
+        if baseline.site_id != site.pk:
+            raise ValidationError({'baseline': 'The baseline must belong to this Site.'})
+        strategy = serializer.validated_data.get('strategy')
+        if strategy is not None and strategy.site_id != site.pk:
+            raise ValidationError({'strategy': 'The strategy must belong to this Site.'})
+        inputs = serializer.validated_data['inputs']
+        try:
+            outputs = evaluate_p0(baseline, inputs)
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValidationError({'inputs': str(exc)}) from exc
+        run = ScenarioRun.objects.create(
+            site=site,
+            baseline=baseline,
+            strategy=strategy,
+            inputs=inputs,
+            outputs=outputs,
+            warnings=outputs.get('warnings', []),
+            created_by=request.user,
+        )
+        return Response(ScenarioRunSerializer(run).data, status=201)
+
+
+class ScenarioDetailView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        run = get_object_or_404(
+            ScenarioRun.objects.select_related('site__project__opportunity__lead_agency', 'baseline', 'strategy'),
+            pk=pk,
+        )
+        if not can_read(request.user, run.site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this scenario.')
+        return Response(ScenarioRunSerializer(run).data)
