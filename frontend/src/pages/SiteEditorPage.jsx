@@ -93,7 +93,20 @@ function calculateSelectedStrategyRates(annualRates, strategies) {
     const severityIndex = index % INJURY_TYPES.length
     const factor = strategiesWithCmfs.reduce((product, strategy) => {
       const cell = strategy.intervention_type.cmf.coefficient_array?.[roadUserIndex]?.[severityIndex]
-      return product * Number(cell?.[1] ?? 1)
+      if (!Array.isArray(cell)) return product
+
+      const coefficientA = Number(cell[0])
+      const coefficientB = Number(cell[1])
+      const coefficientC = Number(cell[2])
+      if (!Number.isFinite(coefficientB)) return product
+
+      // Existing user-authored CMFs store their table value in B.  The
+      // imported workbook is a quadratic matrix whose constant values are in
+      // C (A=0, B=0), so use C for that constant-form case.
+      const cellFactor = coefficientA === 0 && coefficientB === 0 && Number.isFinite(coefficientC)
+        ? coefficientC
+        : coefficientB
+      return product * cellFactor
     }, 1)
     return Number(value) * factor
   })

@@ -42,7 +42,10 @@ class InterventionTypeSerializer(serializers.ModelSerializer):
             ]
             for cell in cmf.coefficients.all()
         }
-        severities = ('K', 'A', 'B', 'C', 'O')
+        # The Site Editor still exposes its legacy five-column table, whose
+        # final column is labelled property damage (O).  The canonical CMF
+        # catalog stores that same category as damaged vehicles (V).
+        severities = ('K', 'A', 'B', 'C', 'V')
         coefficient_array = [
             [cells.get((travel_mode, severity), [0.0, 0.0, 0.0]) for severity in severities]
             for travel_mode in range(1, 6)

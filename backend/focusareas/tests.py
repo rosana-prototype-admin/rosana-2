@@ -2,6 +2,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import User
+from cmfs.models import CMF, CMFCoefficient
 
 from .models import FocusArea, InterventionType
 
@@ -84,3 +85,32 @@ class InterventionTypeApiTests(APITestCase):
         self.assertEqual(rrfb['cmf']['code'], 'cmf-rrfb')
         self.assertEqual(len(rrfb['cmf']['coefficient_array']), 5)
         self.assertEqual(len(rrfb['cmf']['coefficient_array'][0]), 5)
+
+    def test_intervention_cmf_maps_canonical_v_to_legacy_property_damage_column(self):
+        cmf = CMF.objects.create(code='constant-c-cmf', title='Constant C CMF')
+        CMFCoefficient.objects.create(
+            cmf=cmf,
+            travel_mode=2,
+            severity='K',
+            coefficient_a=0,
+            coefficient_b=0,
+            coefficient_c=0.63,
+        )
+        CMFCoefficient.objects.create(
+            cmf=cmf,
+            travel_mode=2,
+            severity='V',
+            coefficient_a=0,
+            coefficient_b=0,
+            coefficient_c=1.0,
+        )
+        self.crossing_type.cmf = cmf
+        self.crossing_type.save(update_fields=['cmf'])
+
+        response = self.client.get('/api/intervention-types/')
+        crossing = next(item for item in response.data if item['name'] == 'Crossing Improvement')
+
+        # The Site Editor's fifth column is its legacy O/property-damage
+        # column; it must receive canonical V/damaged-vehicles data.
+        self.assertEqual(crossing['cmf']['coefficient_array'][1][0], [0.0, 0.0, 0.63])
+        self.assertEqual(crossing['cmf']['coefficient_array'][1][4], [0.0, 0.0, 1.0])
