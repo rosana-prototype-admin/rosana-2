@@ -12,7 +12,7 @@ from .models import CMF, CMFCoefficient, CMFMetadata, CMFUserPermission
 
 
 TRAVEL_MODES = range(1, 6)
-SEVERITIES = ('K', 'A', 'B', 'C', 'O')
+SEVERITIES = ('K', 'A', 'B', 'C', 'U', 'N', 'V')
 METADATA_FIELDS = (
     'cmf_group1', 'cmf_group2', 'cmf_group3',
     'descr_en_us', 'descr_en_au', 'descr_en_ca', 'descr_fr_ca', 'descr_es',
@@ -47,7 +47,7 @@ class CMFCoefficientSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         for field in ('coefficient_a', 'coefficient_b', 'coefficient_c'):
             value = attrs.get(field, 0)
-            lower_limit = CMF_LOWER_LIMIT if field == 'coefficient_b' else 0
+            lower_limit = 0
             if value < lower_limit or value > CMF_UPPER_LIMIT:
                 raise serializers.ValidationError({
                     field: f'Coefficient values must be between {lower_limit} and {CMF_UPPER_LIMIT}.'
@@ -271,7 +271,10 @@ class CMFSerializer(serializers.ModelSerializer):
     def _legacy_coefficients(values):
         values = values or {}
         travel_modes = ['motorVehicleOccupants', 'motorcyclists', 'bicyclists', 'pedestrians', 'otherRoadUsers']
-        severities = ['fatalities', 'seriousInjuries', 'minorInjuries', 'possibleInjuries', 'propertyDamage']
+        severities = [
+            'fatalities', 'seriousInjuries', 'minorInjuries', 'possibleInjuries',
+            'unspecifiedInjuries', 'noReportedInjury', 'damagedVehicles',
+        ]
         cells = []
         for travel_mode, road_user_type in enumerate(travel_modes, start=1):
             for severity, injury_type in enumerate(severities):
@@ -313,7 +316,10 @@ class CMFSerializer(serializers.ModelSerializer):
     def _legacy_values(instance):
         values = {}
         road_user_types = ['motorVehicleOccupants', 'motorcyclists', 'bicyclists', 'pedestrians', 'otherRoadUsers']
-        injury_types = ['fatalities', 'seriousInjuries', 'minorInjuries', 'possibleInjuries', 'propertyDamage']
+        injury_types = [
+            'fatalities', 'seriousInjuries', 'minorInjuries', 'possibleInjuries',
+            'unspecifiedInjuries', 'noReportedInjury', 'damagedVehicles',
+        ]
         cells = {(cell.travel_mode, cell.severity): cell.coefficient_b for cell in instance.coefficients.all()}
         for travel_mode, road_user_type in enumerate(road_user_types, start=1):
             values[road_user_type] = {
@@ -348,7 +354,7 @@ class CMFSerializer(serializers.ModelSerializer):
         if coefficients is not None:
             cells = {(item['travel_mode'], item['severity']) for item in coefficients}
             expected = {(travel_mode, severity) for travel_mode in TRAVEL_MODES for severity in SEVERITIES}
-            if len(coefficients) != 25 or cells != expected:
+            if len(coefficients) != 35 or cells != expected:
                 errors['coefficients'] = 'Provide exactly one coefficient cell for each travel mode and severity.'
 
         legacy_values = attrs.get('crash_modification_factors')

@@ -10,19 +10,23 @@ class BaselineDatasetSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'dataset_key', 'version', 'scope', 'site', 'jcode',
             'reference_start', 'reference_end', 'source_type', 'source_name',
-            'source_version', 'estimation_method', 'human_primary',
+            'source_version', 'estimation_method', 'primary_counts', 'human_primary',
             'vehicle_primary', 'provenance', 'completeness', 'uncertainty',
             'status', 'is_current', 'created_by', 'created_at', 'modified_at',
         ]
         read_only_fields = ['id', 'site', 'jcode', 'created_by', 'created_at', 'modified_at']
 
     def validate(self, attrs):
+        primary = attrs.get('primary_counts', getattr(self.instance, 'primary_counts', None))
         human = attrs.get('human_primary', getattr(self.instance, 'human_primary', None))
         vehicle = attrs.get('vehicle_primary', getattr(self.instance, 'vehicle_primary', None))
         try:
-            _validate_primary(human, vehicle)
+            if primary:
+                _validate_primary(primary)
+            else:
+                _validate_primary(human, vehicle)
         except AnalyticsValidationError as exc:
-            raise serializers.ValidationError({'human_primary': str(exc)}) from exc
+            raise serializers.ValidationError({'primary_counts': str(exc)}) from exc
         return attrs
 
 

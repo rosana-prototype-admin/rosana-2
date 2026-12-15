@@ -36,6 +36,9 @@ class BaselineDataset(models.Model):
     source_name = models.CharField(max_length=255, blank=True, default='')
     source_version = models.CharField(max_length=100, blank=True, default='')
     estimation_method = models.CharField(max_length=255, blank=True, default='')
+    # Canonical prototype representation: mode x age x gender x KABCUNV.
+    # The legacy fields remain readable while existing records transition.
+    primary_counts = models.JSONField(default=list)
     human_primary = models.JSONField(default=list)
     vehicle_primary = models.JSONField(default=list)
     provenance = models.JSONField(default=dict, blank=True)
@@ -69,9 +72,12 @@ class BaselineDataset(models.Model):
             if self.site_id is not None:
                 errors['site'] = 'An area baseline cannot also reference a Site.'
         try:
-            _validate_primary(self.human_primary, self.vehicle_primary)
+            if self.primary_counts:
+                _validate_primary(self.primary_counts)
+            else:
+                _validate_primary(self.human_primary, self.vehicle_primary)
         except ValueError as exc:
-            errors['human_primary'] = str(exc)
+            errors['primary_counts'] = str(exc)
         if errors:
             raise ValidationError(errors)
 

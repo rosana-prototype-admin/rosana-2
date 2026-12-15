@@ -183,7 +183,9 @@ class CMFCoefficient(models.Model):
         SERIOUS = 'A', 'Serious'
         MINOR = 'B', 'Minor'
         POSSIBLE = 'C', 'Possible'
-        PROPERTY_DAMAGE_ONLY = 'O', 'Property damage only'
+        UNSPECIFIED = 'U', 'Unspecified'
+        NO_REPORTED_INJURY = 'N', 'No reported injury'
+        DAMAGED_VEHICLES = 'V', 'Damaged vehicles'
 
     cmf = models.ForeignKey(CMF, on_delete=models.CASCADE, related_name='coefficients')
     travel_mode = models.PositiveSmallIntegerField(choices=TravelMode.choices)

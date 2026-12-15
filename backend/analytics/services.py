@@ -1,4 +1,12 @@
-from .engine import AnalyticsValidationError, _factor_at, cellwise, conserve_n, effective_cmf, pack
+from .engine import (
+    AnalyticsValidationError,
+    _coerce_primary,
+    _factor_at,
+    cellwise,
+    conserve_n,
+    effective_cmf,
+    pack,
+)
 
 
 def _add(left, right):
@@ -11,7 +19,7 @@ def _add_arrays(left, right):
     return [
         [
             [
-                [_add(left[m][a][g][s], right[m][a][g][s]) for s in range(6)]
+                [_add(left[m][a][g][s], right[m][a][g][s]) for s in range(7)]
                 for g in range(5)
             ]
             for a in range(7)
@@ -24,13 +32,11 @@ def _scale_vector(values, factor):
     return [None if value is None else value * factor for value in values]
 
 
-def _unavailable_categories(human, vehicle):
+def _unavailable_categories(primary):
     unavailable = []
-    for index, label in enumerate(('K', 'A', 'B', 'C', 'U', 'N')):
-        if any(human[m][a][g][index] is None for m in range(5) for a in range(7) for g in range(5)):
+    for index, label in enumerate(('K', 'A', 'B', 'C', 'U', 'N', 'V')):
+        if any(primary[m][a][g][index] is None for m in range(5) for a in range(7) for g in range(5)):
             unavailable.append(label)
-    if any(value is None for value in vehicle):
-        unavailable.append('V')
     return unavailable
 
 
@@ -38,7 +44,7 @@ def _validate_factor(value, label, minimum=0, maximum=None):
     for m in range(5):
         for a in range(7):
             for g in range(5):
-                for s in range(6):
+                for s in range(7):
                     factor = _factor_at(value, m, a, g, s)
                     if factor < minimum or (maximum is not None and factor > maximum):
                         upper = f' and at most {maximum}' if maximum is not None else ''
@@ -60,28 +66,45 @@ def evaluate_p0(baseline, inputs):
     if not isinstance(vehicle_ecmf, (int, float)) or vehicle_ecmf < 0:
         raise AnalyticsValidationError('Vehicle ECMF must be a non-negative number.')
 
-    bcc_human = baseline.human_primary
-    bcc_vehicle = baseline.vehicle_primary
-    acc_human = cellwise(bcc_human, af, 1)
-    ccc_human = cellwise(acc_human, 1, ecmf - 1)
+    combined = getattr(baseline, 'primary_counts', None)
+    if combined:
+        bcc_primary = combined
+        acc_primary = cellwise(bcc_primary, af, 1)
+        ccc_primary = cellwise(acc_primary, 1, ecmf - 1)
+        if inputs.get('severity_only', False) and inputs.get('conserve_n', True):
+            ccc_primary = conserve_n(ccc_primary)
+        pcc_primary = _add_arrays(bcc_primary, ccc_primary)
+        return {
+            'bcc': pack(bcc_primary),
+            'acc': pack(acc_primary),
+            'ccc': pack(ccc_primary, allow_negative=True),
+            'pcc': pack(pcc_primary),
+            'effective_cmf': ecmf,
+            'unavailable_categories': _unavailable_categories(bcc_primary),
+            'warnings': [
+                f'{category} baseline counts are unavailable; affected output cells remain unavailable.'
+                for category in _unavailable_categories(bcc_primary)
+            ],
+        }
+
+    # Legacy records used a human array plus one V value per mode.
+    bcc_primary = _coerce_primary(baseline.human_primary, baseline.vehicle_primary)
+    acc_primary = cellwise(bcc_primary, af, 1)
+    ccc_primary = cellwise(acc_primary, 1, ecmf - 1)
     if inputs.get('severity_only', False) and inputs.get('conserve_n', True):
-        ccc_human = conserve_n(ccc_human)
-    pcc_human = _add_arrays(bcc_human, ccc_human)
+        ccc_primary = conserve_n(ccc_primary)
+    pcc_primary = _add_arrays(bcc_primary, ccc_primary)
 
-    acc_vehicle = _scale_vector(bcc_vehicle, vehicle_af)
-    ccc_vehicle = _scale_vector(acc_vehicle, vehicle_ecmf - 1)
-    pcc_vehicle = [_add(bcc_vehicle[index], ccc_vehicle[index]) for index in range(5)]
-
-    unavailable = _unavailable_categories(bcc_human, bcc_vehicle)
+    unavailable = _unavailable_categories(bcc_primary)
     warnings = [
         f'{category} baseline counts are unavailable; affected output cells remain unavailable.'
         for category in unavailable
     ]
     return {
-        'bcc': pack(bcc_human, bcc_vehicle),
-        'acc': pack(acc_human, acc_vehicle),
-        'ccc': pack(ccc_human, ccc_vehicle, allow_negative=True),
-        'pcc': pack(pcc_human, pcc_vehicle),
+        'bcc': pack(bcc_primary),
+        'acc': pack(acc_primary),
+        'ccc': pack(ccc_primary, allow_negative=True),
+        'pcc': pack(pcc_primary),
         'effective_cmf': ecmf,
         'unavailable_categories': unavailable,
         'warnings': warnings,

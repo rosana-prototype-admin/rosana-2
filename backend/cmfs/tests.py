@@ -69,7 +69,7 @@ class CMFApiTests(APITestCase):
             )],
             [0.85] * 6,
         )
-        self.assertEqual(helmet.coefficients.count(), 25)
+        self.assertEqual(helmet.coefficients.count(), 35)
         self.assertEqual(
             helmet.coefficients.get(travel_mode=2, severity='K').coefficient_b,
             0.85,
@@ -77,7 +77,7 @@ class CMFApiTests(APITestCase):
 
         roundabout = CMF.objects.get(code='cmf-signalized-intersection-roundabout')
         self.assertEqual(
-            roundabout.coefficients.get(travel_mode=1, severity='O').coefficient_b,
+            roundabout.coefficients.get(travel_mode=1, severity='V').coefficient_b,
             1.25,
         )
 
@@ -166,7 +166,7 @@ class CMFApiTests(APITestCase):
                 'coefficient_c': 0.3,
             }
             for travel_mode in range(1, 6)
-            for severity in ('K', 'A', 'B', 'C', 'O')
+            for severity in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
         ]
         response = self.client.post(
             '/api/cmfs/',
@@ -188,12 +188,12 @@ class CMFApiTests(APITestCase):
         self.assertEqual(response.data['cmf_group1'], 'Roadway group')
         self.assertEqual(response.data['cmf_math'], 'Q')
         self.assertIsNone(response.data['cmf_group3'])
-        self.assertEqual(len(response.data['coefficients']), 25)
+        self.assertEqual(len(response.data['coefficients']), 35)
         self.assertEqual(response.data['coefficient_array'][0][0], [0.0, 0.2, 0.0])
         self.assertTrue(response.data['user_permissions']['crossroads'])
 
         cmf = CMF.objects.get(pk=response.data['id'])
-        self.assertEqual(cmf.coefficients.count(), 25)
+        self.assertEqual(cmf.coefficients.count(), 35)
         self.assertEqual(cmf.user_permissions.metro, True)
 
     def test_user_cannot_create_cmf_with_value_above_upper_bound(self):

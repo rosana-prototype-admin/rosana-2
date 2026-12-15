@@ -11,9 +11,12 @@ from numbers import Real
 
 
 FULL_SHAPE = (6, 8, 6, 8)
-HUMAN_PRIMARY_SHAPE = (5, 7, 5, 6)
-VEHICLE_PRIMARY_SHAPE = (5,)
-LEVELS = ('K', 'A', 'B', 'C', 'U', 'N')
+# The prototype contract uses one primary array.  The first three dimensions
+# are mode, age, and gender; the last dimension is K/A/B/C/U/N/V.
+PRIMARY_SHAPE = (5, 7, 5, 7)
+HUMAN_PRIMARY_SHAPE = PRIMARY_SHAPE  # compatibility name used by callers
+VEHICLE_PRIMARY_SHAPE = (5,)  # legacy input only; V is now a primary level
+LEVELS = ('K', 'A', 'B', 'C', 'U', 'N', 'V')
 CONSERVATION_LEVELS = range(5)  # K/A/B/C/U; N is reconstructed separately.
 
 
@@ -49,15 +52,47 @@ def _validate_cell(value, label, allow_null=True, allow_negative=False):
         raise AnalyticsValidationError(f'{label} must be a finite {qualifier} or null.')
 
 
-def _validate_primary(human, vehicle, allow_negative=False):
-    _validate_shape(human, HUMAN_PRIMARY_SHAPE, 'human primary counts')
-    _validate_shape(vehicle, VEHICLE_PRIMARY_SHAPE, 'vehicle primary counts')
+def _combine_legacy_primary(human, vehicle):
+    """Convert the pre-KABCUNV representation to the combined array."""
+    _validate_shape(human, (5, 7, 5, 6), 'legacy human primary counts')
+    _validate_shape(vehicle, VEHICLE_PRIMARY_SHAPE, 'legacy vehicle primary counts')
+    primary = _nested(PRIMARY_SHAPE, 0)
     for m in range(5):
         for a in range(7):
             for g in range(5):
-                for s in range(6):
-                    _validate_cell(human[m][a][g][s], 'human primary count', allow_negative=allow_negative)
-        _validate_cell(vehicle[m], 'vehicle primary count', allow_negative=allow_negative)
+                primary[m][a][g][:6] = human[m][a][g][:]
+        # The old contract had one V value per mode.  Keep it in the
+        # unspecified age/gender cell so old records remain readable.
+        primary[m][6][3][6] = vehicle[m]
+    return primary
+
+
+def _coerce_primary(primary, vehicle=None):
+    if vehicle is not None:
+        return _combine_legacy_primary(primary, vehicle)
+    try:
+        _validate_shape(primary, PRIMARY_SHAPE, 'primary counts')
+        return primary
+    except AnalyticsValidationError:
+        # Public helpers may still receive the old human-only array. V is
+        # unavailable in that representation rather than silently zero.
+        _validate_shape(primary, (5, 7, 5, 6), 'primary counts')
+        return [
+            [
+                [list(primary[m][a][g]) + [None] for g in range(5)]
+                for a in range(7)
+            ]
+            for m in range(5)
+        ]
+
+
+def _validate_primary(primary, vehicle=None, allow_negative=False):
+    primary = _coerce_primary(primary, vehicle)
+    for m in range(5):
+        for a in range(7):
+            for g in range(5):
+                for s in range(7):
+                    _validate_cell(primary[m][a][g][s], 'primary count', allow_negative=allow_negative)
 
 
 def _sum(values):
@@ -78,15 +113,15 @@ def _factor_at(value, m, a, g, s):
         return float(value)
     if not isinstance(value, list):
         raise AnalyticsValidationError('A CMF factor must be a number or a supported list shape.')
-    if len(value) == 6 and all(_is_number(item) for item in value):
+    if len(value) == 7 and all(_is_number(item) for item in value):
         return float(value[s])
     if len(value) == 5 and all(_is_number(item) for item in value):
         return float(value[m])
-    if len(value) == 5 and all(isinstance(item, list) and len(item) == 6 for item in value):
+    if len(value) == 5 and all(isinstance(item, list) and len(item) == 7 for item in value):
         if all(_is_number(item) for row in value for item in row):
             return float(value[m][s])
     try:
-        _validate_shape(value, HUMAN_PRIMARY_SHAPE, 'CMF factor')
+        _validate_shape(value, PRIMARY_SHAPE, 'CMF factor')
     except AnalyticsValidationError as exc:
         raise AnalyticsValidationError(
             'A CMF factor must be scalar, mode-shaped, level-shaped, mode-level-shaped, or full human-shaped.'
@@ -97,9 +132,9 @@ def _factor_at(value, m, a, g, s):
     return float(result)
 
 
-def aggregate_human(human):
-    """Build the six-dimensional full human tensor from primary cells."""
-    _validate_shape(human, HUMAN_PRIMARY_SHAPE, 'human primary counts')
+def aggregate_human(primary):
+    """Build the full tensor from the combined primary cells."""
+    _validate_shape(primary, PRIMARY_SHAPE, 'primary counts')
     full = _nested(FULL_SHAPE, 0)
     for m in range(6):
         modes = range(1, 6) if m == 0 else (m,)
@@ -107,12 +142,12 @@ def aggregate_human(human):
             ages = range(1, 8) if a == 0 else (a,)
             for g in range(6):
                 genders = range(1, 6) if g == 0 else (g,)
-                for s in range(1, 7):
-                    values = [human[mode - 1][age - 1][gender - 1][s - 1]
+                for s in range(1, 8):
+                    values = [primary[mode - 1][age - 1][gender - 1][s - 1]
                               for mode in modes for age in ages for gender in genders]
                     full[m][a][g][s] = _sum(values)
 
-    # Level zero is the K/A/B/C/U total. N is intentionally excluded.
+    # Level zero is the K/A/B/C/U total. N and V remain separate levels.
     for m in range(6):
         for a in range(8):
             for g in range(6):
@@ -120,28 +155,28 @@ def aggregate_human(human):
     return full
 
 
-def pack(human, vehicle, allow_negative=False):
-    """Return a validated full tensor with structural cells and aggregates."""
-    _validate_primary(human, vehicle, allow_negative=allow_negative)
-    full = aggregate_human(human)
-    for m in range(1, 6):
-        full[m][0][0][7] = vehicle[m - 1]
-    full[0][0][0][7] = _sum(vehicle)
+def pack(primary, vehicle=None, allow_negative=False):
+    """Return a validated full tensor with aggregate levels.
+
+    ``vehicle`` is accepted only to keep old callers and old stored records
+    readable. New code should pass the combined KABCUNV array alone.
+    """
+    primary = _coerce_primary(primary, vehicle)
+    _validate_primary(primary, allow_negative=allow_negative)
+    full = aggregate_human(primary)
     return full
 
 
 def unpack(full):
-    """Validate and return ``(human_primary, vehicle_primary)``."""
+    """Validate and return the combined KABCUNV primary array."""
     validate_full(full)
-    human = _nested(HUMAN_PRIMARY_SHAPE)
-    vehicle = [None] * 5
+    primary = _nested(PRIMARY_SHAPE)
     for m in range(1, 6):
         for a in range(1, 8):
             for g in range(1, 6):
-                for s in range(1, 7):
-                    human[m - 1][a - 1][g - 1][s - 1] = full[m][a][g][s]
-        vehicle[m - 1] = full[m][0][0][7]
-    return human, vehicle
+                for s in range(1, 8):
+                    primary[m - 1][a - 1][g - 1][s - 1] = full[m][a][g][s]
+    return primary
 
 
 def validate_full(full):
@@ -151,24 +186,15 @@ def validate_full(full):
         for a in range(8):
             for g in range(6):
                 for s in range(8):
-                    # Every s=0..6 cell is a valid human count, including
-                    # aggregates. Only the V column has structural cells.
-                    is_human = s < 7
-                    is_vehicle = s == 7 and ((m > 0 and a == 0 and g == 0) or (m == 0 and a == 0 and g == 0))
-                    if is_human or is_vehicle:
-                        _validate_cell(full[m][a][g][s], 'full count cell')
-                    elif full[m][a][g][s] != 0:
-                        raise AnalyticsValidationError('Structural full-tensor cells must be exactly zero.')
+                    _validate_cell(full[m][a][g][s], 'full count cell')
     # Avoid recursive validation while checking aggregate consistency.
-    human = _nested(HUMAN_PRIMARY_SHAPE)
-    vehicle = [None] * 5
+    primary = _nested(PRIMARY_SHAPE)
     for m in range(1, 6):
         for a in range(1, 8):
             for g in range(1, 6):
-                for s in range(1, 7):
-                    human[m - 1][a - 1][g - 1][s - 1] = full[m][a][g][s]
-        vehicle[m - 1] = full[m][0][0][7]
-    expected = pack(human, vehicle)
+                for s in range(1, 8):
+                    primary[m - 1][a - 1][g - 1][s - 1] = full[m][a][g][s]
+    expected = pack(primary)
     for m in range(6):
         for a in range(8):
             for g in range(6):
@@ -180,12 +206,12 @@ def validate_full(full):
 
 def cellwise(human, first, second):
     """Apply ``human * first * second`` while preserving null cells."""
-    _validate_shape(human, HUMAN_PRIMARY_SHAPE, 'human primary counts')
-    result = _nested(HUMAN_PRIMARY_SHAPE)
+    human = _coerce_primary(human)
+    result = _nested(PRIMARY_SHAPE)
     for m in range(5):
         for a in range(7):
             for g in range(5):
-                for s in range(6):
+                for s in range(7):
                     value = human[m][a][g][s]
                     if value is None:
                         result[m][a][g][s] = None
@@ -244,12 +270,12 @@ def conserve_n(changes):
     This is intentionally opt-in.  Prevention and combined strategies cannot
     use this helper without an additional count-allocation specification.
     """
-    _validate_shape(changes, HUMAN_PRIMARY_SHAPE, 'human change array')
-    result = _nested(HUMAN_PRIMARY_SHAPE)
+    changes = _coerce_primary(changes)
+    result = _nested(PRIMARY_SHAPE)
     for m in range(5):
         for a in range(7):
             for g in range(5):
-                for s in range(6):
+                for s in range(7):
                     result[m][a][g][s] = changes[m][a][g][s]
     for m in range(5):
         for a in range(7):
