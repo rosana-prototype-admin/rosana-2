@@ -96,13 +96,14 @@ class SiteScenarioListCreateView(SiteScopedView):
             raise ValidationError({'strategy': 'The strategy must belong to this Site.'})
         inputs = serializer.validated_data['inputs']
         try:
-            outputs = evaluate_p0(baseline, inputs)
+            outputs = evaluate_p0(baseline, inputs, strategy=strategy)
         except (TypeError, ValueError, KeyError) as exc:
             raise ValidationError({'inputs': str(exc)}) from exc
         run = ScenarioRun.objects.create(
             site=site,
             baseline=baseline,
             strategy=strategy,
+            engine_version='p0-2',
             inputs=inputs,
             outputs=outputs,
             warnings=outputs.get('warnings', []),

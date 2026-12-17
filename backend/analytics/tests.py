@@ -4,10 +4,12 @@ from types import SimpleNamespace
 from django.core.exceptions import ValidationError
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from .management.commands.import_sample_analytics import Command, _parse_iowa_sheet
+from cmfs.models import CMF, CMFCoefficient, CMFMetadata
 
 from .engine import (
     AnalyticsValidationError,
@@ -27,10 +29,10 @@ from .engine import (
 from .services import _baseline_primary, evaluate_p0, validate_baseline
 from .models import BaselineCount, BaselineDataset, BaselineSourceAggregate
 from geo.models import CountryCode
-from accounts.models import User
-from focusareas.models import FocusArea
+from accounts.models import Plan, PlanFeature, User, UserSubscription
+from focusareas.models import FocusArea, InterventionType
 from groups.models import Group
-from projects.models import Opportunity, Project, Site
+from projects.models import Opportunity, Project, Site, Strategy
 
 
 def empty_human():
@@ -88,6 +90,49 @@ class CountContractTests(SimpleTestCase):
         self.assertAlmostEqual(result['ccc'][1][6][1], 20)
         self.assertAlmostEqual(result['pcc'][1][3][1], 80)
         self.assertAlmostEqual(result['pcc'][1][6][1], 70)
+
+    def test_p0_uses_strategy_catalog_cmf_by_mode_and_severity(self):
+        class CoefficientManager:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def all(self):
+                return self.rows
+
+        rows = [
+            SimpleNamespace(
+                travel_mode=mode,
+                severity=severity,
+                coefficient_a=0,
+                coefficient_b=0,
+                coefficient_c=0.5 if severity != 'V' else 0.75,
+            )
+            for mode in range(1, 6)
+            for severity in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+        ]
+        cmf = SimpleNamespace(
+            code='cmf-test-catalog',
+            title='Catalog test CMF',
+            metadata=SimpleNamespace(cmf_math='Q'),
+            coefficients=CoefficientManager(rows),
+        )
+        strategy = SimpleNamespace(intervention_type=SimpleNamespace(cmf=cmf))
+        human = empty_human()
+        human[0][2][0] = 100
+        baseline = SimpleNamespace(human_primary=human, vehicle_primary=[70, 0, 0, 0, 0])
+
+        result = evaluate_p0(
+            baseline,
+            {'ir0': 0, 'ir1': 1, 'human_af': 1, 'vehicle_af': 1},
+            strategy=strategy,
+        )
+
+        self.assertEqual(result['cmf_source'], 'catalog')
+        self.assertEqual(result['cmf_title'], 'Catalog test CMF')
+        self.assertEqual(result['effective_cmf'][0][2], 0.5)
+        self.assertAlmostEqual(result['ccc'][1][3][1], -50)
+        self.assertAlmostEqual(result['vehicle_effective_cmf'][0], 0.75)
+        self.assertAlmostEqual(result['ccc'][1][7][0], -17.5)
 
     def test_preparation_round_trip(self):
         human = empty_human()
@@ -364,3 +409,49 @@ class BaselineApiTests(APITestCase):
         self.assertEqual(response.data['contract'], BaselineDataset.Contract.REV1G)
         self.assertEqual(response.data['source_aggregates']['total'], 1)
         self.assertEqual(response.data['required_cells']['missing'], 699)
+
+    def test_scenario_endpoint_uses_strategy_catalog_cmf(self):
+        plan = Plan.objects.create(code='analytics-test', name='Analytics test plan')
+        PlanFeature.objects.create(plan=plan, feature_code='analyze', enabled=True)
+        UserSubscription.objects.create(
+            group=self.baseline.site.get_opportunity().lead_agency,
+            plan=plan,
+            plan_code='basic',
+            starts_at=timezone.now(),
+        )
+        cmf = CMF.objects.create(
+            code='cmf-api-catalog',
+            title='API Catalog CMF',
+            is_builtin=True,
+        )
+        metadata = CMFMetadata.objects.get(cmf=cmf)
+        metadata.cmf_group1 = 'Test'
+        metadata.cmf_math = CMFMetadata.Math.QUADRATIC
+        metadata.save(update_fields=['cmf_group1', 'cmf_math'])
+        CMFCoefficient.objects.bulk_create([
+            CMFCoefficient(
+                cmf=cmf,
+                travel_mode=mode,
+                severity=severity,
+                coefficient_c=0.5 if severity != 'V' else 0.75,
+            )
+            for mode in range(1, 6)
+            for severity in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+        ])
+        intervention_type = InterventionType.objects.create(name='API Catalog Intervention', cmf=cmf)
+        strategy = Strategy.objects.create(site=self.site, intervention_type=intervention_type)
+
+        response = self.client.post(
+            f'/api/sites/{self.site.pk}/scenarios/',
+            {
+                'baseline': self.baseline.pk,
+                'strategy': strategy.pk,
+                'inputs': {'ir0': 0, 'ir1': 1, 'human_af': 1, 'vehicle_af': 1},
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data['engine_version'], 'p0-2')
+        self.assertEqual(response.data['outputs']['cmf_source'], 'catalog')
+        self.assertEqual(response.data['outputs']['cmf_title'], 'API Catalog CMF')

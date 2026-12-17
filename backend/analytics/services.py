@@ -11,6 +11,7 @@ from .engine import (
     cellwise,
     cohort,
     conserve_n,
+    evaluate_cmf,
     effective_cmf,
     pack,
 )
@@ -20,6 +21,7 @@ from .models import BaselineCount, BaselineDataset
 REQUIRED_SEVERITIES = ('K', 'A', 'B', 'C')
 OPTIONAL_HUMAN_SEVERITIES = ('U', 'N')
 HUMAN_SEVERITIES = REQUIRED_SEVERITIES + OPTIONAL_HUMAN_SEVERITIES
+CATALOG_SEVERITIES = HUMAN_SEVERITIES + ('V',)
 
 
 def _add(left, right):
@@ -205,19 +207,126 @@ def _primary_output(human, vehicle, allow_negative=False):
     }
 
 
-def evaluate_p0(baseline, inputs):
-    """Evaluate one supported constant-CMF Rev1G scenario on the server."""
+def _catalog_cmf(strategy):
+    intervention_type = getattr(strategy, 'intervention_type', None)
+    cmf = getattr(intervention_type, 'cmf', None)
+    if cmf is None:
+        raise AnalyticsValidationError('The selected Strategy has no catalog CMF.')
+
+    coefficients = getattr(cmf, 'coefficients', None)
+    if coefficients is None:
+        raise AnalyticsValidationError('The selected catalog CMF has no coefficients.')
+    coefficient_rows = coefficients.all()
+    coefficient_map = {
+        (row.travel_mode, row.severity): [
+            row.coefficient_a,
+            row.coefficient_b,
+            row.coefficient_c,
+        ]
+        for row in coefficient_rows
+    }
+    missing = [
+        f'{mode}/{severity}'
+        for mode in range(1, 6)
+        for severity in CATALOG_SEVERITIES
+        if (mode, severity) not in coefficient_map
+    ]
+    if missing:
+        raise AnalyticsValidationError(
+            f'The selected catalog CMF is missing coefficient cells: {", ".join(missing)}.'
+        )
+
+    metadata = getattr(cmf, 'metadata', None)
+    math_form = getattr(metadata, 'cmf_math', 'Q')
+    return cmf, coefficient_map, math_form
+
+
+def _catalog_value(coefficients, math_form, predictor):
+    """Evaluate catalog coefficients, including the app's legacy table form."""
+    a, b, c = (float(value) for value in coefficients)
+    # Existing custom/table CMFs use B as the stored table value with A=C=0.
+    # Treating that representation as a constant preserves the established
+    # catalog behavior while standard Q constants continue to use C.
+    if str(math_form).upper() == 'Q' and a == 0 and c == 0 and b != 0:
+        return b
+    return evaluate_cmf(coefficients, math_form, predictor)
+
+
+def _catalog_factors(strategy, inputs, ir0, ir1):
+    cmf, coefficient_map, math_form = _catalog_cmf(strategy)
+    ti0 = inputs.get('ti0')
+    ti1 = inputs.get('ti1')
+    human_ecmf = [[None for _ in range(6)] for _ in range(5)]
+    human_f0 = [[None for _ in range(6)] for _ in range(5)]
+    human_f1 = [[None for _ in range(6)] for _ in range(5)]
+    for mode in range(5):
+        for severity_index, severity in enumerate(HUMAN_SEVERITIES):
+            coefficients = coefficient_map[(mode + 1, severity)]
+            cmf0 = _catalog_value(coefficients, math_form, ti0) if ir0 > 0 else 1
+            cmf1 = _catalog_value(coefficients, math_form, ti1) if ir1 > 0 else 1
+            factor0 = 1 if ir0 == 0 else 1 + ir0 * (cmf0 - 1)
+            factor1 = 1 if ir1 == 0 else 1 + ir1 * (cmf1 - 1)
+            if factor0 <= 0 or not _is_number(factor1) or factor1 < 0:
+                raise AnalyticsValidationError('Catalog CMF produced an invalid implementation-rate factor.')
+            human_f0[mode][severity_index] = factor0
+            human_f1[mode][severity_index] = factor1
+            human_ecmf[mode][severity_index] = factor1 / factor0
+
+    vehicle_ecmf = []
+    vehicle_f0 = []
+    vehicle_f1 = []
+    for mode in range(5):
+        coefficients = coefficient_map[(mode + 1, 'V')]
+        cmf0 = _catalog_value(coefficients, math_form, ti0) if ir0 > 0 else 1
+        cmf1 = _catalog_value(coefficients, math_form, ti1) if ir1 > 0 else 1
+        factor0 = 1 if ir0 == 0 else 1 + ir0 * (cmf0 - 1)
+        factor1 = 1 if ir1 == 0 else 1 + ir1 * (cmf1 - 1)
+        if factor0 <= 0 or not _is_number(factor1) or factor1 < 0:
+            raise AnalyticsValidationError('Catalog vehicle CMF produced an invalid implementation-rate factor.')
+        vehicle_f0.append(factor0)
+        vehicle_f1.append(factor1)
+        vehicle_ecmf.append(factor1 / factor0)
+
+    return {
+        'cmf': cmf,
+        'human_ecmf': human_ecmf,
+        'human_f0': human_f0,
+        'human_f1': human_f1,
+        'vehicle_ecmf': vehicle_ecmf,
+        'vehicle_f0': vehicle_f0,
+        'vehicle_f1': vehicle_f1,
+    }
+
+
+def evaluate_p0(baseline, inputs, strategy=None):
+    """Evaluate one Rev1G scenario using a Strategy catalog CMF when selected."""
     human_bcc, vehicle_bcc = _baseline_primary(baseline)
     ir0 = inputs.get('ir0', 0)
     ir1 = inputs.get('ir1', 1)
-    cmf0 = inputs.get('cmf0', 1)
-    cmf1 = inputs.get('cmf1', 1)
-    ecmf = effective_cmf(ir0, ir1, cmf0, cmf1)
-    f0 = 1 if ir0 == 0 else 1 + ir0 * (cmf0 - 1)
-    f1 = 1 if ir1 == 0 else 1 + ir1 * (cmf1 - 1)
-    vehicle_ecmf = inputs.get('vehicle_ecmf', ecmf)
-    if not _is_number(vehicle_ecmf) or vehicle_ecmf < 0:
-        raise AnalyticsValidationError('Vehicle ECMF must be a non-negative number.')
+    if not _is_number(ir0) or not _is_number(ir1) or not 0 <= ir0 <= 1 or not 0 <= ir1 <= 1:
+        raise AnalyticsValidationError('Implementation rates must be between 0 and 1.')
+    use_catalog_cmf = strategy is not None and inputs.get('use_catalog_cmf', True)
+    if use_catalog_cmf:
+        catalog = _catalog_factors(strategy, inputs, ir0, ir1)
+        ecmf = catalog['human_ecmf']
+        f0 = catalog['human_f0']
+        f1 = catalog['human_f1']
+        vehicle_ecmf = catalog['vehicle_ecmf']
+        vehicle_f0 = catalog['vehicle_f0']
+        vehicle_f1 = catalog['vehicle_f1']
+        cmf = catalog['cmf']
+    else:
+        cmf0 = inputs.get('cmf0', 1)
+        cmf1 = inputs.get('cmf1', 1)
+        ecmf = effective_cmf(ir0, ir1, cmf0, cmf1)
+        f0 = 1 if ir0 == 0 else 1 + ir0 * (cmf0 - 1)
+        f1 = 1 if ir1 == 0 else 1 + ir1 * (cmf1 - 1)
+        vehicle_ecmf = inputs.get('vehicle_ecmf', ecmf)
+        if not _is_number(vehicle_ecmf) or vehicle_ecmf < 0:
+            raise AnalyticsValidationError('Vehicle ECMF must be a non-negative number.')
+        vehicle_f0 = f0
+        vehicle_f1 = f1
+        cmf = None
 
     human_af = inputs.get('human_af', 1)
     vehicle_af = inputs.get('vehicle_af', 1)
@@ -226,8 +335,8 @@ def evaluate_p0(baseline, inputs):
 
     human_acc = cellwise(human_bcc, human_af, 1)
     vehicle_acc = cellwise(vehicle_bcc, vehicle_af, 1)
-    human_ccc = cellwise(human_acc, 1, ecmf - 1)
-    vehicle_ccc = cellwise(vehicle_acc, 1, vehicle_ecmf - 1)
+    human_ccc = cellwise(human_acc, 1, _map_factor(ecmf, lambda value: value - 1))
+    vehicle_ccc = cellwise(vehicle_acc, 1, _map_factor(vehicle_ecmf, lambda value: value - 1))
 
     if inputs.get('severity_only', False) and inputs.get('conserve_n', True):
         human_ccc = conserve_n(human_ccc)
@@ -262,6 +371,11 @@ def evaluate_p0(baseline, inputs):
         'f0': f0,
         'f1': f1,
         'vehicle_effective_cmf': vehicle_ecmf,
+        'vehicle_f0': vehicle_f0,
+        'vehicle_f1': vehicle_f1,
+        'cmf_source': 'catalog' if use_catalog_cmf else 'explicit',
+        'cmf_code': getattr(cmf, 'code', None),
+        'cmf_title': getattr(cmf, 'title', None),
         'unavailable_categories': unavailable,
         'warnings': warnings,
     }

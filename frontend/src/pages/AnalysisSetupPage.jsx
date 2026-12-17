@@ -17,6 +17,9 @@ const INITIAL_VALUES = {
   ir1: '1',
   cmf0: '1',
   cmf1: '1',
+  ti0: '',
+  ti1: '',
+  useCatalogCmf: true,
   humanAf: '1',
   vehicleAf: '1',
   vehicleEcmf: '',
@@ -70,6 +73,11 @@ function formatResult(value) {
     : number.toLocaleString(undefined, { maximumFractionDigits: 3 })
 }
 
+function formatFactor(value) {
+  if (Array.isArray(value) || (value && typeof value === 'object')) return 'Mode/level-specific'
+  return formatResult(value)
+}
+
 function resultValue(runtime, modeIndex, levelIndex) {
   return runtime?.[modeIndex]?.[levelIndex]?.[0]
 }
@@ -89,10 +97,11 @@ function ScenarioResults({ scenario }) {
       </div>
 
       <div className="analysis-result-factors" aria-label="Scenario factors">
-        <span>ECMF: <strong>{formatResult(outputs.effective_cmf)}</strong></span>
-        <span>F0: <strong>{formatResult(outputs.f0)}</strong></span>
-        <span>F1: <strong>{formatResult(outputs.f1)}</strong></span>
-        <span>Vehicle ECMF: <strong>{formatResult(outputs.vehicle_effective_cmf)}</strong></span>
+        <span>CMF: <strong>{outputs.cmf_title || outputs.cmf_source}</strong></span>
+        <span>ECMF: <strong>{formatFactor(outputs.effective_cmf)}</strong></span>
+        <span>F0: <strong>{formatFactor(outputs.f0)}</strong></span>
+        <span>F1: <strong>{formatFactor(outputs.f1)}</strong></span>
+        <span>Vehicle ECMF: <strong>{formatFactor(outputs.vehicle_effective_cmf)}</strong></span>
       </div>
 
       <div className="analysis-results-table-wrapper">
@@ -261,7 +270,11 @@ export default function AnalysisSetupPage() {
   const vehicleByMode = Object.fromEntries(vehicleRows.map((row) => [row.mode, row]))
   const selectedStrategy = strategies.find((strategy) => String(strategy.id) === String(selectedStrategyId))
   const canRunAnalysis = Boolean(
-    selectedBaseline && validation?.status === 'valid' && selectedStrategyId && !isRunningScenario,
+    selectedBaseline
+      && validation?.status === 'valid'
+      && selectedStrategyId
+      && (!values.useCatalogCmf || selectedStrategy?.intervention_type?.cmf)
+      && !isRunningScenario,
   )
 
   function handleChange(event) {
@@ -279,6 +292,7 @@ export default function AnalysisSetupPage() {
       ir1: numberValue(values.ir1),
       cmf0: numberValue(values.cmf0),
       cmf1: numberValue(values.cmf1),
+      use_catalog_cmf: values.useCatalogCmf,
       human_af: numberValue(values.humanAf),
       vehicle_af: numberValue(values.vehicleAf),
       severity_only: values.severityOnly,
@@ -289,7 +303,15 @@ export default function AnalysisSetupPage() {
       service_life: numberValue(values.serviceLife),
       selected_cmf_ids: selectedCmfIds,
     }
-    if (values.vehicleEcmf !== '') inputs.vehicle_ecmf = numberValue(values.vehicleEcmf)
+    if (values.ti0 !== '') inputs.ti0 = numberValue(values.ti0)
+    if (values.ti1 !== '') inputs.ti1 = numberValue(values.ti1)
+    if (values.useCatalogCmf) {
+      delete inputs.cmf0
+      delete inputs.cmf1
+    }
+    if (!values.useCatalogCmf && values.vehicleEcmf !== '') {
+      inputs.vehicle_ecmf = numberValue(values.vehicleEcmf)
+    }
 
     setScenarioError('')
     setScenario(null)
@@ -450,6 +472,9 @@ export default function AnalysisSetupPage() {
               {selectedStrategy?.intervention_type?.cmf?.title && (
                 <p className="analysis-select-help">CMF: {selectedStrategy.intervention_type.cmf.title}</p>
               )}
+              {values.useCatalogCmf && !selectedStrategy?.intervention_type?.cmf && (
+                <p className="form-error" role="alert">This Strategy has no catalog CMF. Select the explicit CMF override below.</p>
+              )}
             </>
           )}
         </section>
@@ -500,12 +525,12 @@ export default function AnalysisSetupPage() {
               <input type="number" name="ir1" value={values.ir1} onChange={handleChange} min="0" max="1" step="any" required />
             </label>
             <label className="editor-field">
-              <span className="label">Existing CMF (CMF0)</span>
-              <input type="number" name="cmf0" value={values.cmf0} onChange={handleChange} min="0" step="any" required />
+              <span className="label">Existing treatment intensity (TI0, optional)</span>
+              <input type="number" name="ti0" value={values.ti0} onChange={handleChange} step="any" />
             </label>
             <label className="editor-field">
-              <span className="label">Proposed CMF (CMF1)</span>
-              <input type="number" name="cmf1" value={values.cmf1} onChange={handleChange} min="0" step="any" required />
+              <span className="label">Proposed treatment intensity (TI1, optional)</span>
+              <input type="number" name="ti1" value={values.ti1} onChange={handleChange} step="any" />
             </label>
             <label className="editor-field">
               <span className="label">Human applicable fraction</span>
@@ -515,11 +540,27 @@ export default function AnalysisSetupPage() {
               <span className="label">Vehicle applicable fraction</span>
               <input type="number" name="vehicleAf" value={values.vehicleAf} onChange={handleChange} min="0" max="1" step="any" required />
             </label>
-            <label className="editor-field">
-              <span className="label">Vehicle ECMF (optional)</span>
-              <input type="number" name="vehicleEcmf" value={values.vehicleEcmf} onChange={handleChange} min="0" step="any" />
-            </label>
           </div>
+          <label className="analysis-checkbox-field">
+            <input type="checkbox" name="useCatalogCmf" checked={values.useCatalogCmf} onChange={handleChange} />
+            <span>Use the selected Strategy&apos;s catalog CMF</span>
+          </label>
+          {!values.useCatalogCmf && (
+            <div className="analysis-input-grid">
+              <label className="editor-field">
+                <span className="label">Existing CMF override (CMF0)</span>
+                <input type="number" name="cmf0" value={values.cmf0} onChange={handleChange} min="0" step="any" required />
+              </label>
+              <label className="editor-field">
+                <span className="label">Proposed CMF override (CMF1)</span>
+                <input type="number" name="cmf1" value={values.cmf1} onChange={handleChange} min="0" step="any" required />
+              </label>
+              <label className="editor-field">
+                <span className="label">Vehicle ECMF override (optional)</span>
+                <input type="number" name="vehicleEcmf" value={values.vehicleEcmf} onChange={handleChange} min="0" step="any" />
+              </label>
+            </div>
+          )}
           <label className="analysis-checkbox-field">
             <input type="checkbox" name="severityOnly" checked={values.severityOnly} onChange={handleChange} />
             <span>Severity-only intervention</span>

@@ -62,8 +62,12 @@ These endpoints do not require authentication:
   - `GET /api/scenarios/<scenario-id>/` retrieves a stored result.
 
 The initial scenario operation accepts a baseline, one Strategy, and explicit
-`inputs`, for example `{"ir0": 0, "ir1": 1, "cmf0": 1, "cmf1": 0.8}`. It returns the
-full BCC/ACC/CCC/PCC tensors plus unavailable categories and warnings.
+`inputs`. When a Strategy has a catalog CMF, it is used by default; the request
+can provide `ti0` and `ti1` for nonconstant catalog functions. Set
+`use_catalog_cmf: false` and provide `cmf0`/`cmf1` to use an explicit override,
+for example `{"ir0": 0, "ir1": 1, "use_catalog_cmf": false, "cmf0": 1,
+"cmf1": 0.8}`. It returns the full BCC/ACC/CCC/PCC tensors plus CMF provenance,
+unavailable categories, and warnings.
 `severity_only: true` enables the specified
 severity-only N conservation rule; it is not applied to prevention or combined
 strategies.
