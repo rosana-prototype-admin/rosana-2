@@ -8,8 +8,13 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from analytics.engine import LEGACY_COMBINED_PRIMARY_SHAPE, validate_legacy_combined
-from analytics.models import BaselineDataset
+from analytics.engine import (
+    HUMAN_PRIMARY_SHAPE,
+    LEGACY_COMBINED_PRIMARY_SHAPE,
+    _validate_primary,
+    validate_legacy_combined,
+)
+from analytics.models import BaselineCount, BaselineDataset, BaselineSourceAggregate
 from cmfs.models import CMF, CMFCoefficient, CMFMetadata
 from geo.models import CountryCode, Jcode
 
@@ -66,7 +71,9 @@ def _parse_iowa_sheet(ws):
     if not jcode.startswith('US'):
         raise CommandError(f'Sheet {ws.title!r} has invalid J-Code {jcode!r}.')
 
-    primary = _nested(LEGACY_COMBINED_PRIMARY_SHAPE)
+    legacy_primary = _nested(LEGACY_COMBINED_PRIMARY_SHAPE)
+    human_primary = _nested(HUMAN_PRIMARY_SHAPE)
+    vehicle_primary = [None for _ in range(5)]
     source_totals = {}
     blocks = _mode_rows(rows)
     for mode, start in blocks.items():
@@ -86,29 +93,53 @@ def _parse_iowa_sheet(ws):
                             f'{ws.title} has a missing required {level} value '
                             f'for mode {mode}, age {age}, gender {gender}.'
                         )
-                    primary[mode - 1][age][gender][level_index] = value
+                    legacy_primary[mode - 1][age][gender][level_index] = value
+                    if level != 'V':
+                        human_primary[mode - 1][level_index][age * 5 + gender] = value
 
             # The workbook supplies a V total but no V age/gender breakdown.
             # Keep a known zero as zero; otherwise preserve the missing detail.
             if level == 'V':
-                if source_totals[mode][level] and all(
-                    primary[mode - 1][age][gender][level_index] in (None, 0)
+                v_detail = [
+                    legacy_primary[mode - 1][age][gender][level_index]
                     for age in range(7)
                     for gender in range(5)
-                ):
-                    for age in range(7):
-                        for gender in range(5):
-                            primary[mode - 1][age][gender][level_index] = None
+                ]
+                if any(value not in (None, 0) for value in v_detail):
+                    raise CommandError(
+                        f'{ws.title} has V demographic cells, but Rev1G requires vehicle counts '
+                        'to be stored separately at age=0 and gender=0.'
+                    )
+                else:
+                    vehicle_primary[mode - 1] = source_totals[mode][level]
+
+            if level != 'V':
+                detail_values = [
+                    human_primary[mode - 1][level_index][age * 5 + gender]
+                    for age in range(7)
+                    for gender in range(5)
+                ]
+                total = source_totals[mode][level]
+                if total is not None and all(value is not None for value in detail_values):
+                    detail_total = sum(detail_values)
+                    if not math.isclose(detail_total, total, rel_tol=1e-9, abs_tol=1e-9):
+                        raise CommandError(
+                            f'{ws.title} mode {mode} {level} source total {total} '
+                            f'does not match detail total {detail_total}.'
+                        )
 
     try:
-        validate_legacy_combined(primary)
+        validate_legacy_combined(legacy_primary)
+        _validate_primary(human_primary, vehicle_primary)
     except ValueError as exc:
         raise CommandError(f'Sheet {ws.title!r} failed primary-array validation: {exc}') from exc
 
     return {
         'jcode': jcode,
         'title': title,
-        'primary_counts': primary,
+        'primary_counts': legacy_primary,
+        'human_primary': human_primary,
+        'vehicle_primary': vehicle_primary,
         'source_totals': source_totals,
         'sheet': ws.title,
     }
@@ -246,8 +277,12 @@ class Command(BaseCommand):
                 'source_name': path.name,
                 'source_version': '2016-2025 annualized',
                 'estimation_method': 'Annualized values supplied by workbook; no additional conversion.',
-                'count_contract': BaselineDataset.Contract.LEGACY,
+                'count_contract': BaselineDataset.Contract.REV1G,
                 'primary_counts': record['primary_counts'],
+                'human_primary': record['human_primary'],
+                'vehicle_primary': [
+                    record['vehicle_primary'][mode] for mode in range(5)
+                ],
                 'provenance': {
                     'source_file': path.name,
                     'source_sheet': record['sheet'],
@@ -258,7 +293,7 @@ class Command(BaseCommand):
                     'v_allocation': 'null_when_only_mode_total_is_supplied',
                 },
                 'completeness': {
-                    'array_shape': list(LEGACY_COMBINED_PRIMARY_SHAPE),
+                    'array_shape': list(HUMAN_PRIMARY_SHAPE),
                     'required_levels': ['K', 'A', 'B', 'C'],
                     'optional_levels': ['U', 'N', 'V'],
                     'v_demographic_detail': False,
@@ -279,6 +314,74 @@ class Command(BaseCommand):
                 for field, value in defaults.items():
                     setattr(baseline, field, value)
                 baseline.save()
+
+            BaselineCount.objects.filter(baseline=baseline).delete()
+            BaselineSourceAggregate.objects.filter(baseline=baseline).delete()
+            BaselineCount.objects.bulk_create([
+                BaselineCount(
+                    baseline=baseline,
+                    mode=mode,
+                    severity=severity,
+                    age=age,
+                    gender=gender,
+                    count=record['human_primary'][mode - 1][level_index][(age - 1) * 5 + (gender - 1)],
+                    status=(
+                        BaselineCount.Status.UNAVAILABLE
+                        if record['human_primary'][mode - 1][level_index][(age - 1) * 5 + (gender - 1)] is None
+                        else BaselineCount.Status.OBSERVED
+                    ),
+                    units='persons',
+                    provenance={
+                        'source_file': path.name,
+                        'source_sheet': record['sheet'],
+                        'source_format': 'Iowa_Sample_Data2a annualized demographic matrix',
+                    },
+                )
+                for mode in range(1, 6)
+                for level_index, severity in enumerate(('K', 'A', 'B', 'C', 'U', 'N'))
+                for age in range(1, 8)
+                for gender in range(1, 6)
+            ] + [
+                BaselineCount(
+                    baseline=baseline,
+                    mode=mode,
+                    severity='V',
+                    age=0,
+                    gender=0,
+                    count=record['vehicle_primary'][mode - 1],
+                    status=(
+                        BaselineCount.Status.UNAVAILABLE
+                        if record['vehicle_primary'][mode - 1] is None
+                        else BaselineCount.Status.OBSERVED
+                    ),
+                    units='vehicles',
+                    provenance={
+                        'source_file': path.name,
+                        'source_sheet': record['sheet'],
+                        'source_format': 'Iowa_Sample_Data2a mode-level vehicle total',
+                    },
+                )
+                for mode in range(1, 6)
+            ])
+            BaselineSourceAggregate.objects.bulk_create([
+                BaselineSourceAggregate(
+                    baseline=baseline,
+                    mode=mode,
+                    severity=severity,
+                    age=0,
+                    gender=0,
+                    count=record['source_totals'][mode][severity],
+                    units='vehicles' if severity == 'V' else 'persons',
+                    is_independent=True,
+                    provenance={
+                        'source_file': path.name,
+                        'source_sheet': record['sheet'],
+                        'source_field': 'mode total',
+                    },
+                )
+                for mode in range(1, 6)
+                for severity in LEVELS
+            ])
 
     def _import_cmf(self, record, path):
         cmf, _ = CMF.objects.update_or_create(

@@ -1,7 +1,11 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
+from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
+
+from .management.commands.import_sample_analytics import Command, _parse_iowa_sheet
 
 from .engine import (
     AnalyticsValidationError,
@@ -20,6 +24,7 @@ from .engine import (
 )
 from .services import evaluate_p0
 from .models import BaselineCount, BaselineDataset
+from geo.models import CountryCode
 
 
 def empty_human():
@@ -104,6 +109,96 @@ class CountContractTests(SimpleTestCase):
         self.assertEqual(HUMAN_PRIMARY_SHAPE, (5, 6, 35))
         self.assertEqual(PREPARATION_SHAPE, (6, 8, 48))
         self.assertEqual(REV1F_SHAPE, (6, 8, 6, 8))
+
+
+class IowaImportParserTests(SimpleTestCase):
+    class Worksheet:
+        title = 'City of Test'
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def iter_rows(self, values_only=False):
+            return iter(self.rows)
+
+    def _worksheet(self):
+        rows = [[None] * 51 for _ in range(72)]
+        rows[0][1] = 'City of Test'
+        rows[1][1] = 'US000000000'
+        for mode, header in enumerate((2, 16, 30, 44, 58), start=1):
+            rows[header][1] = f'{mode}: Mode {mode}'
+            for level_index, level in enumerate(('K', 'A', 'B', 'C', 'U', 'N', 'V')):
+                row = rows[header + 2 + level_index]
+                row[3] = 35 if level in ('K', 'A', 'B', 'C') else (5 if level == 'V' else None)
+                for age in range(7):
+                    for gender in range(5):
+                        row[10 + age * 6 + gender] = 1 if level in ('K', 'A', 'B', 'C') else None
+        return self.Worksheet(rows)
+
+    def test_parser_splits_human_cohorts_and_mode_vehicle_totals(self):
+        record = _parse_iowa_sheet(self._worksheet())
+
+        self.assertEqual((len(record['human_primary']), len(record['human_primary'][0]),
+                          len(record['human_primary'][0][0])), (5, 6, 35))
+        self.assertEqual(record['human_primary'][0][0][0], 1)
+        self.assertEqual(record['vehicle_primary'], [5, 5, 5, 5, 5])
+        self.assertIsNone(record['human_primary'][0][5][0])
+
+    def test_parser_rejects_inconsistent_source_total(self):
+        worksheet = self._worksheet()
+        worksheet.rows[4][3] = 34
+
+        with self.assertRaisesRegex(CommandError, 'does not match detail total'):
+            _parse_iowa_sheet(worksheet)
+
+    def test_parser_rejects_any_vehicle_demographic_detail(self):
+        worksheet = self._worksheet()
+        worksheet.rows[10][10] = 1
+
+        with self.assertRaisesRegex(CommandError, 'V demographic cells'):
+            _parse_iowa_sheet(worksheet)
+
+
+class IowaImportPersistenceTests(TestCase):
+    def test_import_persists_independent_cells_and_source_aggregates(self):
+        parser = IowaImportParserTests()
+        record = _parse_iowa_sheet(parser._worksheet())
+        CountryCode.objects.get_or_create(
+            alpha_2='US',
+            defaults={
+                'alpha_3': 'USA',
+                'name_short': 'United States',
+                'name_long': 'United States of America',
+            },
+        )
+
+        Command()._import_baselines(
+            [record],
+            Path('sample.xlsx'),
+            {
+                'reference_start': '2016-01-01',
+                'reference_end': '2025-12-31',
+                'data_version': 1,
+            },
+        )
+
+        baseline = BaselineDataset.objects.get(dataset_key='iowa-bcc-us000000000', version=1)
+        self.assertEqual(baseline.count_contract, BaselineDataset.Contract.REV1G)
+        self.assertEqual(baseline.human_primary[0][0][0], 1)
+        self.assertEqual(baseline.counts.count(), 1055)
+        self.assertEqual(baseline.source_aggregates.count(), 35)
+        self.assertEqual(
+            baseline.counts.get(mode=1, severity='K', age=1, gender=1).count,
+            1,
+        )
+        self.assertEqual(
+            baseline.counts.get(mode=1, severity='V', age=0, gender=0).count,
+            5,
+        )
+        self.assertEqual(
+            baseline.source_aggregates.get(mode=1, severity='K').count,
+            35,
+        )
 
 
 class BaselineModelTests(TestCase):
