@@ -16,12 +16,48 @@ from .engine import (
     pack,
 )
 from .models import BaselineCount, BaselineDataset
+from cmfs.parameter_metadata import get_parameter_metadata
 
 
 REQUIRED_SEVERITIES = ('K', 'A', 'B', 'C')
 OPTIONAL_HUMAN_SEVERITIES = ('U', 'N')
 HUMAN_SEVERITIES = REQUIRED_SEVERITIES + OPTIONAL_HUMAN_SEVERITIES
 CATALOG_SEVERITIES = HUMAN_SEVERITIES + ('V',)
+SCENARIO_CONTROL_INPUTS = {
+    'use_catalog_cmf', 'severity_only', 'conserve_n', 'cmf0', 'cmf1', 'vehicle_ecmf',
+    'project_cost', 'installation_cost', 'maintenance_cost', 'service_life', 'selected_cmf_ids',
+}
+
+
+def validate_strategy_inputs(strategy, inputs):
+    """Validate declared Strategy parameters before the calculation engine runs."""
+    if strategy is None or not inputs.get('use_catalog_cmf', True):
+        return
+    cmf = getattr(getattr(strategy, 'intervention_type', None), 'cmf', None)
+    if cmf is None:
+        raise AnalyticsValidationError('The selected Strategy has no catalog CMF.')
+    declared = get_parameter_metadata(cmf)
+    declared_by_key = {item['key']: item for item in declared}
+    for item in declared:
+        key = item['key']
+        if item.get('required') and key not in inputs:
+            raise AnalyticsValidationError(f'Missing required Strategy input: {key}.')
+        if key not in inputs or inputs[key] in (None, ''):
+            continue
+        value = inputs[key]
+        if isinstance(value, bool) or not _is_number(value):
+            raise AnalyticsValidationError(f'Strategy input {key} must be numeric.')
+        minimum = item.get('minimum')
+        maximum = item.get('maximum')
+        if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+            raise AnalyticsValidationError(f'Strategy input {key} is outside its declared bounds.')
+    undeclared_parameters = {
+        key for key in inputs
+        if key not in declared_by_key and key not in SCENARIO_CONTROL_INPUTS
+    }
+    if undeclared_parameters:
+        keys = ', '.join(sorted(undeclared_parameters))
+        raise AnalyticsValidationError(f'Undeclared Strategy inputs: {keys}.')
 
 
 def _add(left, right):

@@ -20,12 +20,19 @@ const INITIAL_VALUES = {
   ti0: '',
   ti1: '',
   useCatalogCmf: true,
-  humanAf: '1',
-  vehicleAf: '1',
-  vehicleEcmf: '',
+  human_af: '1',
+  vehicle_af: '1',
+  vehicle_ecmf: '',
   severityOnly: false,
   conserveN: true,
 }
+
+const DEFAULT_PARAMETERS = [
+  { key: 'ir0', label: 'Existing implementation rate', units: 'fraction', required: true, default: 0, minimum: 0, maximum: 1 },
+  { key: 'ir1', label: 'Proposed implementation rate', units: 'fraction', required: true, default: 1, minimum: 0, maximum: 1 },
+  { key: 'human_af', label: 'Human applicable fraction', units: 'fraction', required: true, default: 1, minimum: 0, maximum: 1 },
+  { key: 'vehicle_af', label: 'Vehicle applicable fraction', units: 'fraction', required: true, default: 1, minimum: 0, maximum: 1 },
+]
 
 const MODES = [1, 2, 3, 4, 5]
 const MODE_LABELS = {
@@ -269,6 +276,10 @@ export default function AnalysisSetupPage() {
   const vehicleRows = selectedBaseline?.counts?.filter((row) => row.severity === 'V') ?? []
   const vehicleByMode = Object.fromEntries(vehicleRows.map((row) => [row.mode, row]))
   const selectedStrategy = strategies.find((strategy) => String(strategy.id) === String(selectedStrategyId))
+  const selectedCmf = selectedStrategy?.intervention_type?.cmf
+  const parameterMetadata = selectedCmf?.parameter_metadata?.length
+    ? selectedCmf.parameter_metadata
+    : (selectedCmf ? DEFAULT_PARAMETERS : [])
   const canRunAnalysis = Boolean(
     selectedBaseline
       && validation?.status === 'valid'
@@ -288,13 +299,7 @@ export default function AnalysisSetupPage() {
 
     const numberValue = (value) => Number(value)
     const inputs = {
-      ir0: numberValue(values.ir0),
-      ir1: numberValue(values.ir1),
-      cmf0: numberValue(values.cmf0),
-      cmf1: numberValue(values.cmf1),
       use_catalog_cmf: values.useCatalogCmf,
-      human_af: numberValue(values.humanAf),
-      vehicle_af: numberValue(values.vehicleAf),
       severity_only: values.severityOnly,
       conserve_n: values.conserveN,
       project_cost: numberValue(values.projectCost),
@@ -303,14 +308,20 @@ export default function AnalysisSetupPage() {
       service_life: numberValue(values.serviceLife),
       selected_cmf_ids: selectedCmfIds,
     }
-    if (values.ti0 !== '') inputs.ti0 = numberValue(values.ti0)
-    if (values.ti1 !== '') inputs.ti1 = numberValue(values.ti1)
+    parameterMetadata.forEach((parameter) => {
+      const value = values[parameter.key] === undefined ? parameter.default : values[parameter.key]
+      if (value !== undefined && value !== '') inputs[parameter.key] = numberValue(value)
+    })
+    if (!values.useCatalogCmf) {
+      inputs.cmf0 = numberValue(values.cmf0)
+      inputs.cmf1 = numberValue(values.cmf1)
+    }
     if (values.useCatalogCmf) {
       delete inputs.cmf0
       delete inputs.cmf1
     }
-    if (!values.useCatalogCmf && values.vehicleEcmf !== '') {
-      inputs.vehicle_ecmf = numberValue(values.vehicleEcmf)
+    if (!values.useCatalogCmf && values.vehicle_ecmf !== '') {
+      inputs.vehicle_ecmf = numberValue(values.vehicle_ecmf)
     }
 
     setScenarioError('')
@@ -470,7 +481,13 @@ export default function AnalysisSetupPage() {
                 </select>
               </label>
               {selectedStrategy?.intervention_type?.cmf?.title && (
-                <p className="analysis-select-help">CMF: {selectedStrategy.intervention_type.cmf.title}</p>
+                <>
+                  <p className="analysis-select-help">CMF: {selectedCmf.title}</p>
+                  <p className="analysis-select-help">
+                    Evidence status: {selectedCmf.evidence_status || 'unknown'}
+                    {selectedCmf.reference_condition ? ` · Reference: ${selectedCmf.reference_condition}` : ''}
+                  </p>
+                </>
               )}
               {values.useCatalogCmf && !selectedStrategy?.intervention_type?.cmf && (
                 <p className="form-error" role="alert">This Strategy has no catalog CMF. Select the explicit CMF override below.</p>
@@ -515,32 +532,26 @@ export default function AnalysisSetupPage() {
               <p className="analysis-select-help">These values are sent to the server-side Rev1G calculation engine.</p>
             </div>
           </div>
-          <div className="analysis-input-grid">
-            <label className="editor-field">
-              <span className="label">Existing implementation rate (IR0)</span>
-              <input type="number" name="ir0" value={values.ir0} onChange={handleChange} min="0" max="1" step="any" required />
-            </label>
-            <label className="editor-field">
-              <span className="label">Proposed implementation rate (IR1)</span>
-              <input type="number" name="ir1" value={values.ir1} onChange={handleChange} min="0" max="1" step="any" required />
-            </label>
-            <label className="editor-field">
-              <span className="label">Existing treatment intensity (TI0, optional)</span>
-              <input type="number" name="ti0" value={values.ti0} onChange={handleChange} step="any" />
-            </label>
-            <label className="editor-field">
-              <span className="label">Proposed treatment intensity (TI1, optional)</span>
-              <input type="number" name="ti1" value={values.ti1} onChange={handleChange} step="any" />
-            </label>
-            <label className="editor-field">
-              <span className="label">Human applicable fraction</span>
-              <input type="number" name="humanAf" value={values.humanAf} onChange={handleChange} min="0" max="1" step="any" required />
-            </label>
-            <label className="editor-field">
-              <span className="label">Vehicle applicable fraction</span>
-              <input type="number" name="vehicleAf" value={values.vehicleAf} onChange={handleChange} min="0" max="1" step="any" required />
-            </label>
-          </div>
+          {values.useCatalogCmf && parameterMetadata.length > 0 && (
+            <div className="analysis-input-grid">
+              {parameterMetadata.map((parameter) => (
+                <label className="editor-field" key={parameter.key}>
+                  <span className="label">{parameter.label}{parameter.required ? ' *' : ''}</span>
+                  <input
+                    type="number"
+                    name={parameter.key}
+                    value={values[parameter.key] === undefined ? (parameter.default ?? '') : values[parameter.key]}
+                    onChange={handleChange}
+                    min={parameter.minimum ?? undefined}
+                    max={parameter.maximum ?? undefined}
+                    step="any"
+                    required={Boolean(parameter.required)}
+                  />
+                  {parameter.help_text && <span className="analysis-select-help">{parameter.help_text}</span>}
+                </label>
+              ))}
+            </div>
+          )}
           <label className="analysis-checkbox-field">
             <input type="checkbox" name="useCatalogCmf" checked={values.useCatalogCmf} onChange={handleChange} />
             <span>Use the selected Strategy&apos;s catalog CMF</span>
@@ -557,7 +568,7 @@ export default function AnalysisSetupPage() {
               </label>
               <label className="editor-field">
                 <span className="label">Vehicle ECMF override (optional)</span>
-                <input type="number" name="vehicleEcmf" value={values.vehicleEcmf} onChange={handleChange} min="0" step="any" />
+                <input type="number" name="vehicle_ecmf" value={values.vehicle_ecmf} onChange={handleChange} min="0" step="any" />
               </label>
             </div>
           )}

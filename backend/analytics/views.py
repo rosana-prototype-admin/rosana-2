@@ -9,7 +9,7 @@ from projects.permissions import can_read, enforce_site_write_access
 
 from .models import BaselineDataset, ScenarioRun
 from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
-from .services import evaluate_p0, validate_baseline
+from .services import evaluate_p0, validate_baseline, validate_strategy_inputs
 
 
 class SiteScopedView(APIView):
@@ -96,6 +96,7 @@ class SiteScenarioListCreateView(SiteScopedView):
             raise ValidationError({'strategy': 'The strategy must belong to this Site.'})
         inputs = serializer.validated_data['inputs']
         try:
+            validate_strategy_inputs(strategy, inputs)
             outputs = evaluate_p0(baseline, inputs, strategy=strategy)
         except (TypeError, ValueError, KeyError) as exc:
             raise ValidationError({'inputs': str(exc)}) from exc

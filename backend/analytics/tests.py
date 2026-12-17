@@ -27,7 +27,12 @@ from .engine import (
     to_preparation,
     validate_full,
 )
-from .services import _baseline_primary, evaluate_p0, validate_baseline
+from .services import (
+    _baseline_primary,
+    evaluate_p0,
+    validate_baseline,
+    validate_strategy_inputs,
+)
 from .models import BaselineCount, BaselineDataset, BaselineSourceAggregate
 from geo.models import CountryCode
 from accounts.models import Plan, PlanFeature, User, UserSubscription
@@ -41,6 +46,22 @@ def empty_human():
 
 
 class CountContractTests(SimpleTestCase):
+    def test_strategy_parameter_metadata_enforces_required_and_declared_inputs(self):
+        cmf = SimpleNamespace(
+            metadata=SimpleNamespace(parameter_metadata=[{
+                'key': 'ti0', 'label': 'Existing intensity', 'type': 'number',
+                'required': True, 'minimum': 0,
+            }]),
+            coefficients=SimpleNamespace(all=lambda: []),
+        )
+        strategy = SimpleNamespace(intervention_type=SimpleNamespace(cmf=cmf))
+        with self.assertRaisesRegex(AnalyticsValidationError, 'Missing required Strategy input: ti0'):
+            validate_strategy_inputs(strategy, {'use_catalog_cmf': True})
+        with self.assertRaisesRegex(AnalyticsValidationError, 'outside its declared bounds'):
+            validate_strategy_inputs(strategy, {'use_catalog_cmf': True, 'ti0': -1})
+        with self.assertRaisesRegex(AnalyticsValidationError, 'Undeclared Strategy inputs'):
+            validate_strategy_inputs(strategy, {'use_catalog_cmf': True, 'ti0': 1, 'speed': 30})
+
     def test_pack_rebuilds_rev1g_aggregates_and_vehicle_cells(self):
         human = empty_human()
         human[0][0][0] = 2

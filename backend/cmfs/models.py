@@ -139,6 +139,11 @@ class CMFMetadata(models.Model):
         POWER = 'P', 'Power'
         QUADRATIC = 'Q', 'Quadratic'
 
+    class EvidenceStatus(models.TextChoices):
+        UNKNOWN = 'unknown', 'Unknown'
+        ILLUSTRATIVE = 'illustrative', 'Illustrative'
+        VALIDATED = 'validated', 'Validated'
+
     cmf = models.OneToOneField(CMF, on_delete=models.CASCADE, related_name='metadata')
     cmf_group1 = models.CharField(max_length=255)
     cmf_group2 = models.CharField(max_length=255, null=True, blank=True)
@@ -163,6 +168,15 @@ class CMFMetadata(models.Model):
     age_1519 = models.FloatField(default=0.0)
     age_2064 = models.FloatField(default=0.0)
     age_65up = models.FloatField(default=0.0)
+    # Ordered, API-facing definitions for Strategy-specific analysis inputs.
+    # Each item contains key, label, type, units, required, and optional
+    # default/minimum/maximum/help_text fields.
+    parameter_metadata = models.JSONField(default=list, blank=True)
+    evidence_status = models.CharField(
+        max_length=16, choices=EvidenceStatus.choices, default=EvidenceStatus.UNKNOWN
+    )
+    reference_condition = models.CharField(max_length=255, blank=True, default='')
+    calibration_domain = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return f'{self.cmf.code} metadata'

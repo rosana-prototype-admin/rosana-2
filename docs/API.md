@@ -72,6 +72,15 @@ unavailable categories, and warnings.
 severity-only N conservation rule; it is not applied to prevention or combined
 strategies.
 
+Strategy responses expose the selected CMF's `parameter_metadata`. Each
+parameter declares its key, label, units, required flag, default, and optional
+numeric bounds. The Analysis Setup screen renders these declarations rather
+than assuming every Strategy uses the same inputs. The scenario endpoint
+rejects missing required parameters, out-of-range values, and undeclared
+Strategy parameters. CMF metadata also reports `evidence_status`,
+`reference_condition`, and `calibration_domain`; these are provenance fields,
+not claims that an illustrative CMF is validated.
+
 ## Error handling
 
 Validation errors are returned with HTTP 400 and field names where possible.

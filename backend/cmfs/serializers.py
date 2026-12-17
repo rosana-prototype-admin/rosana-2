@@ -18,6 +18,7 @@ METADATA_FIELDS = (
     'descr_en_us', 'descr_en_au', 'descr_en_ca', 'descr_fr_ca', 'descr_es',
     'cmf_math', 'mod_code1', 'mod_code2', 'mod_code3', 'mod_code4', 'mod_code5',
     'age_0004', 'age_0509', 'age_1014', 'age_1519', 'age_2064', 'age_65up',
+    'parameter_metadata', 'evidence_status', 'reference_condition', 'calibration_domain',
 )
 AGE_FIELDS = ('age_0004', 'age_0509', 'age_1014', 'age_1519', 'age_2064', 'age_65up')
 LEGACY_MOD_FIELDS = {
@@ -62,6 +63,36 @@ class CMFMetadataSerializer(serializers.ModelSerializer):
         model = CMFMetadata
         fields = ['cmf_code', *METADATA_FIELDS]
 
+    def validate_parameter_metadata(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError('parameter_metadata must be a list.')
+        keys = set()
+        for item in value:
+            if not isinstance(item, dict):
+                raise serializers.ValidationError('Each parameter definition must be an object.')
+            key = item.get('key')
+            if not isinstance(key, str) or not key or key in keys:
+                raise serializers.ValidationError('Parameter keys must be unique, non-empty strings.')
+            keys.add(key)
+            if not isinstance(item.get('label'), str) or not item['label'].strip():
+                raise serializers.ValidationError(f'Parameter {key!r} requires a label.')
+            if item.get('type', 'number') != 'number':
+                raise serializers.ValidationError(f'Parameter {key!r} must use type "number".')
+            for bound in ('default', 'minimum', 'maximum'):
+                if bound in item and item[bound] is not None:
+                    try:
+                        numeric = float(item[bound])
+                    except (TypeError, ValueError):
+                        raise serializers.ValidationError(
+                            f'Parameter {key!r} {bound} must be numeric or null.'
+                        )
+                    if bound != 'default' and numeric != numeric:
+                        raise serializers.ValidationError(f'Parameter {key!r} {bound} must be finite.')
+            if item.get('minimum') is not None and item.get('maximum') is not None:
+                if float(item['minimum']) > float(item['maximum']):
+                    raise serializers.ValidationError(f'Parameter {key!r} has invalid bounds.')
+        return value
+
 
 class CMFUserPermissionSerializer(serializers.ModelSerializer):
     cmf_code = serializers.CharField(source='cmf.code', read_only=True)
@@ -87,6 +118,14 @@ class CMFSerializer(serializers.ModelSerializer):
         required=False,
     )
     metadata = CMFMetadataSerializer(required=False)
+    parameter_metadata = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True
+    )
+    evidence_status = serializers.ChoiceField(
+        choices=CMFMetadata.EvidenceStatus.choices, required=False, write_only=True
+    )
+    reference_condition = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    calibration_domain = serializers.JSONField(required=False, write_only=True)
     coefficients = CMFCoefficientSerializer(many=True, required=False)
     coefficient_array = serializers.SerializerMethodField()
     user_permissions = CMFUserPermissionSerializer(required=False, allow_null=True)
@@ -152,13 +191,14 @@ class CMFSerializer(serializers.ModelSerializer):
             for travel_mode in TRAVEL_MODES
         ]
 
+    def validate_parameter_metadata(self, value):
+        return CMFMetadataSerializer().validate_parameter_metadata(value)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        metadata = getattr(instance, 'metadata', None)
-        if metadata is None:
-            metadata = CMFMetadata.objects.get_or_create(
-                cmf=instance, defaults={'cmf_group1': instance.title}
-            )[0]
+        metadata, _ = CMFMetadata.objects.get_or_create(
+            cmf=instance, defaults={'cmf_group1': instance.title}
+        )
         metadata_data = CMFMetadataSerializer(metadata).data
         data['metadata'] = metadata_data
         for field in METADATA_FIELDS:

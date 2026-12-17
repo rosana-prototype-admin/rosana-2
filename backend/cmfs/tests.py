@@ -175,6 +175,11 @@ class CMFApiTests(APITestCase):
                 'cmf_group2': 'Vehicle group',
                 'descr_en_us': 'A structured CMF.',
                 'cmf_math': 'E',
+                'parameter_metadata': [{
+                    'key': 'speed_before', 'label': 'Existing operating speed',
+                    'units': 'mph', 'type': 'number', 'required': True,
+                    'minimum': 0,
+                }],
                 'mod_code1': 'RFALL',
                 'age_0004': True,
                 'permitted_groups': [self.agency.pk],
@@ -187,6 +192,7 @@ class CMFApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data['cmf_group1'], 'Roadway group')
         self.assertEqual(response.data['cmf_math'], 'Q')
+        self.assertEqual(response.data['parameter_metadata'][0]['key'], 'speed_before')
         self.assertIsNone(response.data['cmf_group3'])
         self.assertEqual(len(response.data['coefficients']), 35)
         self.assertEqual(response.data['coefficient_array'][0][0], [0.0, 0.2, 0.0])

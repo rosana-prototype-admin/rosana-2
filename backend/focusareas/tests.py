@@ -85,6 +85,11 @@ class InterventionTypeApiTests(APITestCase):
         self.assertEqual(rrfb['cmf']['code'], 'cmf-rrfb')
         self.assertEqual(len(rrfb['cmf']['coefficient_array']), 5)
         self.assertEqual(len(rrfb['cmf']['coefficient_array'][0]), 5)
+        self.assertEqual(
+            [parameter['key'] for parameter in rrfb['cmf']['parameter_metadata']],
+            ['ir0', 'ir1', 'human_af', 'vehicle_af'],
+        )
+        self.assertIn(rrfb['cmf']['evidence_status'], {'illustrative', 'unknown', 'validated'})
 
     def test_intervention_cmf_maps_canonical_v_to_legacy_property_damage_column(self):
         cmf = CMF.objects.create(code='constant-c-cmf', title='Constant C CMF')
