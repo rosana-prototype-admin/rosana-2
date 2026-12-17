@@ -55,11 +55,40 @@ def _mode_rows(rows):
         label = row[1] if len(row) > 1 else None
         match = re.match(r'^(\d+):\s*(.+)$', str(label or ''))
         if match and int(match.group(1)) in range(1, 6):
-            blocks[int(match.group(1))] = index + 2  # skip the annualized header
+            blocks[int(match.group(1))] = index
     missing = [mode for mode in range(1, 6) if mode not in blocks]
     if missing:
         raise CommandError(f'Workbook is missing mode blocks: {missing}.')
     return blocks
+
+
+def _level_rows(rows, header_index, sheet_title):
+    """Find exact severity rows in both supplied Iowa sheet layouts.
+
+    The current workbook includes an aggregate KABCU row before K/A/B/C/U/N/V;
+    the earlier sample layout starts directly at the first severity row.  Scan
+    labels instead of relying on a fixed offset so both remain importable.
+    """
+    result = {}
+    for row_index in range(header_index + 1, len(rows)):
+        label = str(rows[row_index][1] if len(rows[row_index]) > 1 else '').strip()
+        if re.match(r'^\d+:\s*', label):
+            break
+        match = re.match(r'^([KAB CUNV]):\s*', label)
+        if match:
+            result[match.group(1).replace(' ', '')] = row_index
+        if len(result) == len(LEVELS):
+            break
+    if not result:
+        # Preserve compatibility with the compact fixture layout used by the
+        # original parser tests, which omits severity labels.
+        result = {level: header_index + 2 + index for index, level in enumerate(LEVELS)}
+    missing = [level for level in LEVELS if level not in result]
+    if missing:
+        raise CommandError(
+            f'Sheet {sheet_title!r} is missing severity rows: {", ".join(missing)}.'
+        )
+    return result
 
 
 def _parse_iowa_sheet(ws):
@@ -76,10 +105,11 @@ def _parse_iowa_sheet(ws):
     vehicle_primary = [None for _ in range(5)]
     source_totals = {}
     blocks = _mode_rows(rows)
-    for mode, start in blocks.items():
+    for mode, header_index in blocks.items():
         source_totals[mode] = {}
+        level_rows = _level_rows(rows, header_index, ws.title)
         for level_index, level in enumerate(LEVELS):
-            row = rows[start + level_index]
+            row = rows[level_rows[level]]
             source_totals[mode][level] = _number(row[3], label=f'{ws.title} mode {mode} {level} total')
             for age in range(7):
                 for gender in range(5):

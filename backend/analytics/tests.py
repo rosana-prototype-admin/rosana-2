@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from .management.commands.import_sample_analytics import Command, _parse_iowa_sheet
+from .acceptance import HELMET_ACCEPTANCE_FIXTURE, run_helmet_acceptance_fixture
 from cmfs.models import CMF, CMFCoefficient, CMFMetadata
 
 from .engine import (
@@ -162,6 +163,28 @@ class CountContractTests(SimpleTestCase):
         self.assertEqual(REV1F_SHAPE, (6, 8, 6, 8))
 
 
+class AcceptanceFixtureTests(SimpleTestCase):
+    def test_documented_helmet_example_matches_expected_outputs(self):
+        result = run_helmet_acceptance_fixture()
+        expected = HELMET_ACCEPTANCE_FIXTURE['expected']
+        tolerance = HELMET_ACCEPTANCE_FIXTURE['tolerance']
+
+        actual = {
+            'bcc': result['bcc_human_primary'][1][2][0],
+            'acc': result['acc_human_primary'][1][2][0],
+            'ccc': result['ccc_human_primary'][1][2][0],
+            'pcc': result['pcc_human_primary'][1][2][0],
+            'f0': result['f0'][1][2],
+            'f1': result['f1'][1][2],
+            'effective_cmf': result['effective_cmf'][1][2],
+        }
+        for key, value in expected.items():
+            self.assertAlmostEqual(actual[key], value, delta=tolerance)
+
+        self.assertEqual(result['cmf_source'], 'catalog')
+        self.assertAlmostEqual(result['ccc_human_primary'][1][5][0], 10.0, delta=tolerance)
+
+
 class IowaImportParserTests(SimpleTestCase):
     class Worksheet:
         title = 'City of Test'
@@ -194,6 +217,27 @@ class IowaImportParserTests(SimpleTestCase):
         self.assertEqual(record['human_primary'][0][0][0], 1)
         self.assertEqual(record['vehicle_primary'], [5, 5, 5, 5, 5])
         self.assertIsNone(record['human_primary'][0][5][0])
+
+    def test_parser_accepts_current_iowa_aggregate_row_layout(self):
+        rows = [[None] * 51 for _ in range(72)]
+        rows[0][1] = 'State of Iowa'
+        rows[1][1] = 'US1900000000'
+        for mode, header in enumerate((2, 16, 30, 44, 58), start=1):
+            rows[header][1] = f'{mode}: Mode {mode}'
+            rows[header + 1][1] = 'Annualized (2016-25)'
+            rows[header + 2][1] = 'KABCU'
+            for level_index, level in enumerate(('K', 'A', 'B', 'C', 'U', 'N', 'V'), start=3):
+                row = rows[header + level_index]
+                row[1] = f'{level}: {level}'
+                row[3] = 35 if level in ('K', 'A', 'B', 'C') else (5 if level == 'V' else None)
+                for age in range(7):
+                    for gender in range(5):
+                        row[10 + age * 6 + gender] = 1 if level in ('K', 'A', 'B', 'C') else None
+
+        record = _parse_iowa_sheet(self.Worksheet(rows))
+
+        self.assertEqual(record['human_primary'][0][0][0], 1)
+        self.assertEqual(record['vehicle_primary'], [5, 5, 5, 5, 5])
 
     def test_parser_rejects_inconsistent_source_total(self):
         worksheet = self._worksheet()
