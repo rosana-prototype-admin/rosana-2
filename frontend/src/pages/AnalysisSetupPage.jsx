@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { getBaselineValidation, listBaselines } from '../api/baselines'
 import { listCmfs } from '../api/cmfs'
+import { createScenario } from '../api/scenarios'
+import { listStrategies } from '../api/strategies'
+import { apiErrorMessage } from '../utils/apiError'
 import { formatDate } from '../utils/formatDate'
 import '../styles/editorForm.css'
 
@@ -10,6 +13,15 @@ const INITIAL_VALUES = {
   installationCost: '',
   maintenanceCost: '',
   serviceLife: '',
+  ir0: '0',
+  ir1: '1',
+  cmf0: '1',
+  cmf1: '1',
+  humanAf: '1',
+  vehicleAf: '1',
+  vehicleEcmf: '',
+  severityOnly: false,
+  conserveN: true,
 }
 
 const MODES = [1, 2, 3, 4, 5]
@@ -21,6 +33,23 @@ const MODE_LABELS = {
   5: 'Other road users',
 }
 
+const RESULT_LEVELS = [
+  { key: 'K', label: 'Fatalities', index: 1 },
+  { key: 'A', label: 'Serious injuries', index: 2 },
+  { key: 'B', label: 'Minor injuries', index: 3 },
+  { key: 'C', label: 'Possible injuries', index: 4 },
+  { key: 'U', label: 'Unspecified injuries', index: 5 },
+  { key: 'N', label: 'No reported injury', index: 6 },
+  { key: 'V', label: 'Damaged vehicles', index: 7 },
+]
+
+const RESULT_METRICS = [
+  { key: 'bcc', label: 'Baseline (BCC)' },
+  { key: 'acc', label: 'After applicable fraction (ACC)' },
+  { key: 'ccc', label: 'Change (CCC)' },
+  { key: 'pcc', label: 'Proposed (PCC)' },
+]
+
 function formatCount(value, status) {
   if (status === 'unavailable' || value === null || value === undefined) return 'Unavailable'
   return Number.isInteger(Number(value)) ? String(Number(value)) : String(value)
@@ -30,6 +59,84 @@ function validationLabel(status) {
   if (status === 'valid') return 'Ready'
   if (status === 'legacy') return 'Legacy baseline'
   return 'Needs review'
+}
+
+function formatResult(value) {
+  if (value === null || value === undefined) return 'Unavailable'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 'Unavailable'
+  return Number.isInteger(number)
+    ? number.toLocaleString()
+    : number.toLocaleString(undefined, { maximumFractionDigits: 3 })
+}
+
+function resultValue(runtime, modeIndex, levelIndex) {
+  return runtime?.[modeIndex]?.[levelIndex]?.[0]
+}
+
+function ScenarioResults({ scenario }) {
+  const outputs = scenario?.outputs
+  if (!outputs) return null
+
+  return (
+    <section className="editor-card analysis-results-panel" aria-labelledby="analysis-results-heading">
+      <div className="analysis-section-heading">
+        <div>
+          <h2 id="analysis-results-heading">Analysis results</h2>
+          <p className="analysis-select-help">Stored scenario run #{scenario.id}</p>
+        </div>
+        <span className="analysis-validation-badge analysis-validation-valid">{scenario.status}</span>
+      </div>
+
+      <div className="analysis-result-factors" aria-label="Scenario factors">
+        <span>ECMF: <strong>{formatResult(outputs.effective_cmf)}</strong></span>
+        <span>F0: <strong>{formatResult(outputs.f0)}</strong></span>
+        <span>F1: <strong>{formatResult(outputs.f1)}</strong></span>
+        <span>Vehicle ECMF: <strong>{formatResult(outputs.vehicle_effective_cmf)}</strong></span>
+      </div>
+
+      <div className="analysis-results-table-wrapper">
+        <table className="analysis-results-table">
+          <caption>Mode totals by casualty and damage level</caption>
+          <thead>
+            <tr>
+              <th scope="col">Result</th>
+              <th scope="col">Mode</th>
+              {RESULT_LEVELS.map((level) => <th scope="col" key={level.key}>{level.key}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {RESULT_METRICS.flatMap((metric) => (
+              [
+                { index: 0, label: 'All modes' },
+                ...MODES.map((mode) => ({ index: mode, label: MODE_LABELS[mode] })),
+              ].map((mode) => (
+                <tr key={`${metric.key}-${mode.index}`}>
+                  {mode.index === 0 && <th scope="rowgroup" rowSpan={6}>{metric.label}</th>}
+                  <th scope="row">{mode.label}</th>
+                  {RESULT_LEVELS.map((level) => (
+                    <td key={level.key}>{formatResult(resultValue(outputs[metric.key], mode.index, level.index))}</td>
+                  ))}
+                </tr>
+              ))
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {(scenario.warnings?.length > 0 || outputs.unavailable_categories?.length > 0) && (
+        <div className="analysis-baseline-warning" role="status">
+          <strong>Warnings</strong>
+          <ul>
+            {scenario.warnings?.map((warning) => <li key={warning}>{warning}</li>)}
+            {outputs.unavailable_categories?.map((category) => (
+              <li key={`unavailable-${category}`}>{category} remains unavailable in the output.</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
 }
 
 export default function AnalysisSetupPage() {
@@ -45,6 +152,13 @@ export default function AnalysisSetupPage() {
   const [baselineValidation, setBaselineValidation] = useState(null)
   const [isLoadingBaseline, setIsLoadingBaseline] = useState(true)
   const [baselineError, setBaselineError] = useState('')
+  const [strategies, setStrategies] = useState([])
+  const [selectedStrategyId, setSelectedStrategyId] = useState('')
+  const [isLoadingStrategies, setIsLoadingStrategies] = useState(true)
+  const [strategyError, setStrategyError] = useState('')
+  const [scenario, setScenario] = useState(null)
+  const [isRunningScenario, setIsRunningScenario] = useState(false)
+  const [scenarioError, setScenarioError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -114,19 +228,84 @@ export default function AnalysisSetupPage() {
     }
   }, [selectedBaselineId])
 
+  useEffect(() => {
+    let cancelled = false
+    async function loadStrategies() {
+      setIsLoadingStrategies(true)
+      try {
+        const data = await listStrategies(id)
+        if (!cancelled) {
+          setStrategies(data)
+          setSelectedStrategyId((current) => (
+            data.some((strategy) => String(strategy.id) === String(current))
+              ? current
+              : String(data.find((strategy) => strategy.selected)?.id ?? data[0]?.id ?? '')
+          ))
+          setStrategyError('')
+        }
+      } catch (error) {
+        if (!cancelled) setStrategyError(apiErrorMessage(error, 'Unable to load strategies. Please try again.'))
+      } finally {
+        if (!cancelled) setIsLoadingStrategies(false)
+      }
+    }
+    loadStrategies()
+    return () => {
+      cancelled = true
+    }
+  }, [id])
+
   const selectedBaseline = baselines.find((baseline) => String(baseline.id) === String(selectedBaselineId))
   const validation = baselineValidation || selectedBaseline?.validation
   const vehicleRows = selectedBaseline?.counts?.filter((row) => row.severity === 'V') ?? []
   const vehicleByMode = Object.fromEntries(vehicleRows.map((row) => [row.mode, row]))
-  const canRunAnalysis = Boolean(selectedBaseline && validation?.status === 'valid')
+  const selectedStrategy = strategies.find((strategy) => String(strategy.id) === String(selectedStrategyId))
+  const canRunAnalysis = Boolean(
+    selectedBaseline && validation?.status === 'valid' && selectedStrategyId && !isRunningScenario,
+  )
 
   function handleChange(event) {
-    const { name, value } = event.target
-    setValues((current) => ({ ...current, [name]: value }))
+    const { name, value, type, checked } = event.target
+    setValues((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault()
+    if (!canRunAnalysis) return
+
+    const numberValue = (value) => Number(value)
+    const inputs = {
+      ir0: numberValue(values.ir0),
+      ir1: numberValue(values.ir1),
+      cmf0: numberValue(values.cmf0),
+      cmf1: numberValue(values.cmf1),
+      human_af: numberValue(values.humanAf),
+      vehicle_af: numberValue(values.vehicleAf),
+      severity_only: values.severityOnly,
+      conserve_n: values.conserveN,
+      project_cost: numberValue(values.projectCost),
+      installation_cost: numberValue(values.installationCost),
+      maintenance_cost: numberValue(values.maintenanceCost),
+      service_life: numberValue(values.serviceLife),
+      selected_cmf_ids: selectedCmfIds,
+    }
+    if (values.vehicleEcmf !== '') inputs.vehicle_ecmf = numberValue(values.vehicleEcmf)
+
+    setScenarioError('')
+    setScenario(null)
+    setIsRunningScenario(true)
+    try {
+      const result = await createScenario(id, {
+        baseline: selectedBaselineId,
+        strategy: selectedStrategyId,
+        inputs,
+      })
+      setScenario(result)
+    } catch (error) {
+      setScenarioError(apiErrorMessage(error, 'Unable to run this analysis. Please review the inputs and try again.'))
+    } finally {
+      setIsRunningScenario(false)
+    }
   }
 
   return (
@@ -244,6 +423,37 @@ export default function AnalysisSetupPage() {
           )}
         </section>
 
+        <section className="analysis-strategy-panel" aria-labelledby="analysis-strategy-heading">
+          <div className="analysis-section-heading">
+            <div>
+              <h2 id="analysis-strategy-heading">Strategy</h2>
+              <p className="analysis-select-help">Choose the intervention represented by this scenario run.</p>
+            </div>
+          </div>
+          {strategyError && <p className="form-error" role="alert">{strategyError}</p>}
+          {isLoadingStrategies ? (
+            <p className="text-sm">Loading strategies…</p>
+          ) : strategies.length === 0 ? (
+            <p className="text-sm">No strategies are available for this site yet.</p>
+          ) : (
+            <>
+              <label className="editor-field">
+                <span className="label">Analysis strategy</span>
+                <select value={selectedStrategyId} onChange={(event) => setSelectedStrategyId(event.target.value)}>
+                  {strategies.map((strategy) => (
+                    <option value={strategy.id} key={strategy.id}>
+                      {strategy.intervention_type?.name || `Strategy ${strategy.id}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedStrategy?.intervention_type?.cmf?.title && (
+                <p className="analysis-select-help">CMF: {selectedStrategy.intervention_type.cmf.title}</p>
+              )}
+            </>
+          )}
+        </section>
+
         <label className="editor-field">
           <span className="label">Project cost</span>
           <span className="analysis-currency-input">
@@ -272,6 +482,53 @@ export default function AnalysisSetupPage() {
           <span className="label">Service life (years)</span>
           <input type="number" name="serviceLife" value={values.serviceLife} onChange={handleChange} min="0" step="any" required />
         </label>
+
+        <section className="analysis-input-panel" aria-labelledby="analysis-input-heading">
+          <div className="analysis-section-heading">
+            <div>
+              <h2 id="analysis-input-heading">Calculation inputs</h2>
+              <p className="analysis-select-help">These values are sent to the server-side Rev1G calculation engine.</p>
+            </div>
+          </div>
+          <div className="analysis-input-grid">
+            <label className="editor-field">
+              <span className="label">Existing implementation rate (IR0)</span>
+              <input type="number" name="ir0" value={values.ir0} onChange={handleChange} min="0" max="1" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Proposed implementation rate (IR1)</span>
+              <input type="number" name="ir1" value={values.ir1} onChange={handleChange} min="0" max="1" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Existing CMF (CMF0)</span>
+              <input type="number" name="cmf0" value={values.cmf0} onChange={handleChange} min="0" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Proposed CMF (CMF1)</span>
+              <input type="number" name="cmf1" value={values.cmf1} onChange={handleChange} min="0" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Human applicable fraction</span>
+              <input type="number" name="humanAf" value={values.humanAf} onChange={handleChange} min="0" max="1" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Vehicle applicable fraction</span>
+              <input type="number" name="vehicleAf" value={values.vehicleAf} onChange={handleChange} min="0" max="1" step="any" required />
+            </label>
+            <label className="editor-field">
+              <span className="label">Vehicle ECMF (optional)</span>
+              <input type="number" name="vehicleEcmf" value={values.vehicleEcmf} onChange={handleChange} min="0" step="any" />
+            </label>
+          </div>
+          <label className="analysis-checkbox-field">
+            <input type="checkbox" name="severityOnly" checked={values.severityOnly} onChange={handleChange} />
+            <span>Severity-only intervention</span>
+          </label>
+          <label className="analysis-checkbox-field">
+            <input type="checkbox" name="conserveN" checked={values.conserveN} onChange={handleChange} disabled={!values.severityOnly} />
+            <span>Conserve no-injury counts for severity-only calculations</span>
+          </label>
+        </section>
 
         <section className="analysis-cmf-selection" aria-labelledby="analysis-cmf-selection-heading">
           <p id="analysis-cmf-selection-heading" className="label">
@@ -329,10 +586,13 @@ export default function AnalysisSetupPage() {
           </div>
         </section>
 
+        {scenarioError && <p className="form-error" role="alert">{scenarioError}</p>}
         <button type="submit" className="editor-save" disabled={!canRunAnalysis}>
-          {canRunAnalysis ? 'Run Analysis' : 'Baseline review required'}
+          {isRunningScenario ? 'Running Analysis…' : canRunAnalysis ? 'Run Analysis' : 'Baseline review required'}
         </button>
       </form>
+
+      <ScenarioResults scenario={scenario} />
     </main>
   )
 }
