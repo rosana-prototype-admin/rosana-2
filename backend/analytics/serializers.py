@@ -1,10 +1,35 @@
 from rest_framework import serializers
 
 from .engine import AnalyticsValidationError, _validate_primary, validate_legacy_combined
-from .models import BaselineDataset, ScenarioRun
+from .models import BaselineCount, BaselineDataset, BaselineSourceAggregate, ScenarioRun
+from .services import _baseline_primary, validate_baseline
+
+
+class BaselineCountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BaselineCount
+        fields = [
+            'id', 'baseline', 'mode', 'severity', 'age', 'gender', 'count',
+            'status', 'units', 'provenance',
+        ]
+        read_only_fields = fields
+
+
+class BaselineSourceAggregateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BaselineSourceAggregate
+        fields = [
+            'id', 'baseline', 'mode', 'severity', 'age', 'gender', 'count',
+            'units', 'is_independent', 'provenance',
+        ]
+        read_only_fields = fields
 
 
 class BaselineDatasetSerializer(serializers.ModelSerializer):
+    counts = BaselineCountSerializer(many=True, read_only=True)
+    source_aggregates = BaselineSourceAggregateSerializer(many=True, read_only=True)
+    validation = serializers.SerializerMethodField()
+
     class Meta:
         model = BaselineDataset
         fields = [
@@ -13,8 +38,22 @@ class BaselineDatasetSerializer(serializers.ModelSerializer):
             'source_version', 'estimation_method', 'count_contract', 'primary_counts', 'human_primary',
             'vehicle_primary', 'provenance', 'completeness', 'uncertainty',
             'status', 'is_current', 'created_by', 'created_at', 'modified_at',
+            'counts', 'source_aggregates', 'validation',
         ]
         read_only_fields = ['id', 'site', 'jcode', 'created_by', 'created_at', 'modified_at']
+
+    def get_validation(self, instance):
+        return validate_baseline(instance)
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if instance.count_contract == BaselineDataset.Contract.REV1G:
+            counts = getattr(instance, 'counts', None)
+            if counts is not None and counts.exists():
+                human, vehicle = _baseline_primary(instance)
+                representation['human_primary'] = human
+                representation['vehicle_primary'] = vehicle
+        return representation
 
     def validate(self, attrs):
         primary = attrs.get('primary_counts', getattr(self.instance, 'primary_counts', None))

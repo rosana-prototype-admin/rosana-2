@@ -14,6 +14,12 @@ from .engine import (
     effective_cmf,
     pack,
 )
+from .models import BaselineCount, BaselineDataset
+
+
+REQUIRED_SEVERITIES = ('K', 'A', 'B', 'C')
+OPTIONAL_HUMAN_SEVERITIES = ('U', 'N')
+HUMAN_SEVERITIES = REQUIRED_SEVERITIES + OPTIONAL_HUMAN_SEVERITIES
 
 
 def _add(left, right):
@@ -100,6 +106,95 @@ def _baseline_primary(baseline):
     raise AnalyticsValidationError(
         'Baseline has no Rev1G BaselineCount rows or explicit human/vehicle primary cells.'
     )
+
+
+def validate_baseline(baseline):
+    """Return an API-safe completeness and consistency report for a baseline."""
+    contract = getattr(baseline, 'count_contract', BaselineDataset.Contract.LEGACY)
+    manager = getattr(baseline, 'counts', None)
+    aggregate_manager = getattr(baseline, 'source_aggregates', None)
+    if contract != BaselineDataset.Contract.REV1G or manager is None:
+        return {
+            'contract': contract,
+            'status': 'legacy',
+            'counts': {
+                'total': 0,
+                'human': 0,
+                'vehicle': 0,
+                'observed': 0,
+                'estimated': 0,
+                'unavailable': 0,
+            },
+            'required_cells': {'total': 0, 'available': 0, 'missing': 0},
+            'missing_required': [],
+            'unavailable_by_severity': {},
+            'source_aggregates': {'total': 0, 'expected': 0, 'missing': 0},
+            'issues': ['This baseline uses the legacy JSON count contract.'],
+        }
+
+    rows = list(manager.all())
+    human_rows = [row for row in rows if row.severity != BaselineCount.Severity.V]
+    vehicle_rows = [row for row in rows if row.severity == BaselineCount.Severity.V]
+    counts = {
+        'total': len(rows),
+        'human': len(human_rows),
+        'vehicle': len(vehicle_rows),
+        'observed': sum(row.status == BaselineCount.Status.OBSERVED for row in rows),
+        'estimated': sum(row.status == BaselineCount.Status.ESTIMATED for row in rows),
+        'unavailable': sum(
+            row.status == BaselineCount.Status.UNAVAILABLE or row.count is None for row in rows
+        ),
+    }
+    missing_required = []
+    unavailable_by_severity = {severity: 0 for severity in ('U', 'N', 'V')}
+    row_map = {(row.mode, row.severity, row.age, row.gender): row for row in rows}
+    for mode in range(1, 6):
+        for severity in HUMAN_SEVERITIES:
+            for age in range(1, 8):
+                for gender in range(1, 6):
+                    row = row_map.get((mode, severity, age, gender))
+                    unavailable = row is None or row.status == BaselineCount.Status.UNAVAILABLE or row.count is None
+                    if unavailable and severity in REQUIRED_SEVERITIES:
+                        missing_required.append({
+                            'mode': mode,
+                            'severity': severity,
+                            'age': age,
+                            'gender': gender,
+                        })
+                    if unavailable and severity in unavailable_by_severity:
+                        unavailable_by_severity[severity] += 1
+        row = row_map.get((mode, BaselineCount.Severity.V, 0, 0))
+        if row is None or row.status == BaselineCount.Status.UNAVAILABLE or row.count is None:
+            unavailable_by_severity['V'] += 1
+
+    required_total = len(REQUIRED_SEVERITIES) * 5 * 7 * 5
+    required_missing = len(missing_required)
+    aggregate_total = aggregate_manager.count() if aggregate_manager is not None else 0
+    aggregate_expected = 5 * 7
+    issues = []
+    if missing_required:
+        issues.append('Required K/A/B/C human cells are missing or unavailable.')
+    if aggregate_total < aggregate_expected:
+        issues.append('Source aggregate totals are incomplete.')
+    status = 'valid' if not issues else 'incomplete'
+    return {
+        'contract': contract,
+        'status': status,
+        'counts': counts,
+        'required_cells': {
+            'total': required_total,
+            'available': required_total - required_missing,
+            'missing': required_missing,
+        },
+        'missing_required': missing_required,
+        'unavailable_by_severity': unavailable_by_severity,
+        'source_aggregates': {
+            'total': aggregate_total,
+            'expected': aggregate_expected,
+            'missing': max(aggregate_expected - aggregate_total, 0),
+        },
+        'issues': issues,
+    }
 
 
 def _primary_output(human, vehicle, allow_negative=False):

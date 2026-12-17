@@ -9,7 +9,7 @@ from projects.permissions import can_read, enforce_site_write_access
 
 from .models import BaselineDataset, ScenarioRun
 from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
-from .services import evaluate_p0
+from .services import evaluate_p0, validate_baseline
 
 
 class SiteScopedView(APIView):
@@ -30,7 +30,7 @@ class SiteScopedView(APIView):
 class SiteBaselineListCreateView(SiteScopedView):
     def get(self, request, site_pk):
         site = self.get_site(request, site_pk)
-        rows = BaselineDataset.objects.filter(site=site)
+        rows = BaselineDataset.objects.filter(site=site).prefetch_related('counts', 'source_aggregates')
         return Response(BaselineDatasetSerializer(rows, many=True).data)
 
     def post(self, request, site_pk):
@@ -51,7 +51,9 @@ class BaselineDetailView(APIView):
 
     def get_object(self, request, pk):
         baseline = get_object_or_404(
-            BaselineDataset.objects.select_related('site__project__opportunity__lead_agency'), pk=pk
+            BaselineDataset.objects.select_related('site__project__opportunity__lead_agency')
+            .prefetch_related('counts', 'source_aggregates'),
+            pk=pk,
         )
         if baseline.site_id is None or not can_read(request.user, baseline.site.get_opportunity()):
             raise PermissionDenied('You do not have access to this baseline.')
@@ -59,6 +61,20 @@ class BaselineDetailView(APIView):
 
     def get(self, request, pk):
         return Response(BaselineDatasetSerializer(self.get_object(request, pk)).data)
+
+
+class BaselineValidationView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        baseline = get_object_or_404(
+            BaselineDataset.objects.select_related('site__project__opportunity__lead_agency')
+            .prefetch_related('counts', 'source_aggregates'),
+            pk=pk,
+        )
+        if baseline.site_id is None or not can_read(request.user, baseline.site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this baseline.')
+        return Response(validate_baseline(baseline))
 
 
 class SiteScenarioListCreateView(SiteScopedView):

@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from django.core.exceptions import ValidationError
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
+from rest_framework import status
+from rest_framework.test import APITestCase
 
 from .management.commands.import_sample_analytics import Command, _parse_iowa_sheet
 
@@ -22,9 +24,13 @@ from .engine import (
     to_preparation,
     validate_full,
 )
-from .services import evaluate_p0
-from .models import BaselineCount, BaselineDataset
+from .services import _baseline_primary, evaluate_p0, validate_baseline
+from .models import BaselineCount, BaselineDataset, BaselineSourceAggregate
 from geo.models import CountryCode
+from accounts.models import User
+from focusareas.models import FocusArea
+from groups.models import Group
+from projects.models import Opportunity, Project, Site
 
 
 def empty_human():
@@ -238,3 +244,123 @@ class BaselineModelTests(TestCase):
         self.baseline.source_name = 'changed'
         with self.assertRaises(ValidationError):
             self.baseline.save()
+
+    def test_count_rows_are_authoritative_over_json_primary_fields(self):
+        human = empty_human()
+        human[0][0][0] = 999
+        self.baseline.human_primary = human
+        self.baseline.vehicle_primary = [0, 0, 0, 0, 0]
+        self.baseline.save()
+        BaselineCount.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.K,
+            age=1,
+            gender=1,
+            count=2,
+        )
+
+        primary, _ = _baseline_primary(self.baseline)
+
+        self.assertEqual(primary[0][0][0], 2)
+
+    def test_validation_reports_required_and_optional_unavailable_cells(self):
+        BaselineCount.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.K,
+            age=1,
+            gender=1,
+            count=2,
+        )
+        BaselineCount.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.U,
+            age=1,
+            gender=1,
+            count=None,
+            status=BaselineCount.Status.UNAVAILABLE,
+        )
+        BaselineCount.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.V,
+            age=0,
+            gender=0,
+            count=None,
+            status=BaselineCount.Status.UNAVAILABLE,
+        )
+
+        report = validate_baseline(self.baseline)
+
+        self.assertEqual(report['status'], 'incomplete')
+        self.assertEqual(report['required_cells']['total'], 700)
+        self.assertEqual(report['required_cells']['available'], 1)
+        self.assertEqual(report['unavailable_by_severity']['U'], 175)
+        self.assertEqual(report['unavailable_by_severity']['V'], 5)
+
+
+class BaselineApiTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='analytics-platform-admin',
+            email='analytics-platform-admin@example.com',
+            password='pw',
+            is_staff=True,
+        )
+        focus_area = FocusArea.objects.get(name='Vulnerable Road Users')
+        lead_agency = Group.objects.create(name='Analytics Lead Agency', admin=self.user)
+        opportunity = Opportunity.objects.create(
+            title='Analytics Opportunity',
+            focus_area=focus_area,
+            lead_agency=lead_agency,
+            manager=self.user,
+        )
+        project = Project.objects.create(opportunity=opportunity, title='Analytics Project')
+        self.site = Site.objects.create(project=project, title='Analytics Site')
+        human = empty_human()
+        human[0][0][0] = 999
+        self.baseline = BaselineDataset.objects.create(
+            dataset_key='api-rev1g',
+            version=1,
+            scope=BaselineDataset.Scope.SITE,
+            site=self.site,
+            count_contract=BaselineDataset.Contract.REV1G,
+            human_primary=human,
+            vehicle_primary=[0, 0, 0, 0, 0],
+        )
+        BaselineCount.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.K,
+            age=1,
+            gender=1,
+            count=2,
+        )
+        BaselineSourceAggregate.objects.create(
+            baseline=self.baseline,
+            mode=1,
+            severity=BaselineCount.Severity.K,
+            count=2,
+            units='persons',
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def test_baseline_detail_exposes_cells_aggregates_and_validation(self):
+        response = self.client.get(f'/api/baselines/{self.baseline.pk}/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data['counts']), 1)
+        self.assertEqual(len(response.data['source_aggregates']), 1)
+        self.assertEqual(response.data['counts'][0]['count'], 2.0)
+        self.assertEqual(response.data['human_primary'][0][0][0], 2.0)
+        self.assertEqual(response.data['validation']['status'], 'incomplete')
+
+    def test_validation_endpoint_returns_same_report(self):
+        response = self.client.get(f'/api/baselines/{self.baseline.pk}/validation/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['contract'], BaselineDataset.Contract.REV1G)
+        self.assertEqual(response.data['source_aggregates']['total'], 1)
+        self.assertEqual(response.data['required_cells']['missing'], 699)
