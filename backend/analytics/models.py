@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from .engine import _validate_primary
+from .engine import _validate_primary, validate_legacy_combined
 
 
 class BaselineDataset(models.Model):
@@ -21,6 +21,10 @@ class BaselineDataset(models.Model):
         DRAFT = 'draft', 'Draft'
         VALIDATED = 'validated', 'Validated'
 
+    class Contract(models.TextChoices):
+        LEGACY = 'legacy', 'Legacy'
+        REV1G = 'rev1g', 'Revision 1G'
+
     dataset_key = models.CharField(max_length=100)
     version = models.PositiveIntegerField(default=1)
     scope = models.CharField(max_length=8, choices=Scope.choices, default=Scope.SITE)
@@ -36,8 +40,9 @@ class BaselineDataset(models.Model):
     source_name = models.CharField(max_length=255, blank=True, default='')
     source_version = models.CharField(max_length=100, blank=True, default='')
     estimation_method = models.CharField(max_length=255, blank=True, default='')
-    # Canonical prototype representation: mode x age x gender x KABCUNV.
-    # The legacy fields remain readable while existing records transition.
+    count_contract = models.CharField(max_length=8, choices=Contract.choices, default=Contract.REV1G)
+    # Legacy JSON fields remain readable while Rev1G BaselineCount rows become
+    # the authoritative independent-cell representation.
     primary_counts = models.JSONField(default=list)
     human_primary = models.JSONField(default=list)
     vehicle_primary = models.JSONField(default=list)
@@ -73,13 +78,122 @@ class BaselineDataset(models.Model):
                 errors['site'] = 'An area baseline cannot also reference a Site.'
         try:
             if self.primary_counts:
-                _validate_primary(self.primary_counts)
+                try:
+                    validate_legacy_combined(self.primary_counts)
+                except ValueError:
+                    _validate_primary(self.primary_counts)
             else:
                 _validate_primary(self.human_primary, self.vehicle_primary)
         except ValueError as exc:
             errors['primary_counts'] = str(exc)
         if errors:
             raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = type(self).objects.get(pk=self.pk)
+            if previous.status == self.Status.VALIDATED:
+                changed = []
+                for field in self._meta.concrete_fields:
+                    if field.name in {'modified_at'}:
+                        continue
+                    if getattr(previous, field.name) != getattr(self, field.name):
+                        changed.append(field.name)
+                if changed:
+                    raise ValidationError(
+                        'Validated baselines are immutable; create a new version instead.'
+                    )
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.status == self.Status.VALIDATED:
+            raise ValidationError('Validated baselines are immutable and cannot be deleted.')
+        return super().delete(*args, **kwargs)
+
+
+class BaselineCount(models.Model):
+    """One independent Rev1G human or vehicle baseline cell."""
+
+    class Status(models.TextChoices):
+        OBSERVED = 'observed', 'Observed'
+        ESTIMATED = 'estimated', 'Estimated'
+        UNAVAILABLE = 'unavailable', 'Unavailable'
+
+    class Severity(models.TextChoices):
+        K = 'K', 'K'
+        A = 'A', 'A'
+        B = 'B', 'B'
+        C = 'C', 'C'
+        U = 'U', 'U'
+        N = 'N', 'N'
+        V = 'V', 'V'
+
+    baseline = models.ForeignKey(BaselineDataset, on_delete=models.CASCADE, related_name='counts')
+    mode = models.PositiveSmallIntegerField()
+    severity = models.CharField(max_length=1, choices=Severity.choices)
+    age = models.PositiveSmallIntegerField(default=0)
+    gender = models.PositiveSmallIntegerField(default=0)
+    count = models.FloatField(null=True, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OBSERVED)
+    units = models.CharField(max_length=16, default='persons')
+    provenance = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['baseline', 'mode', 'severity', 'age', 'gender'],
+                name='unique_rev1g_baseline_count_cell',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode__gte=1, mode__lte=5),
+                name='baseline_count_mode_1_to_5',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(count__isnull=True) | models.Q(count__gte=0),
+                name='baseline_count_nonnegative_or_null',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(('severity', 'V'), ('age', 0), ('gender', 0))
+                    | (
+                        models.Q(('severity__in', ['K', 'A', 'B', 'C', 'U', 'N']))
+                        & models.Q(('age__gte', 1), ('age__lte', 7))
+                        & models.Q(('gender__gte', 1), ('gender__lte', 5))
+                    )
+                ),
+                name='baseline_count_valid_cohort_combination',
+            ),
+        ]
+
+
+class BaselineSourceAggregate(models.Model):
+    """Independent source total retained for reconciliation and provenance."""
+
+    baseline = models.ForeignKey(BaselineDataset, on_delete=models.CASCADE, related_name='source_aggregates')
+    mode = models.PositiveSmallIntegerField()
+    severity = models.CharField(max_length=1, choices=BaselineCount.Severity.choices)
+    age = models.PositiveSmallIntegerField(default=0)
+    gender = models.PositiveSmallIntegerField(default=0)
+    count = models.FloatField(null=True, blank=True)
+    units = models.CharField(max_length=16, default='persons')
+    is_independent = models.BooleanField(default=True)
+    provenance = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['baseline', 'mode', 'severity', 'age', 'gender'],
+                name='unique_baseline_source_aggregate',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mode__gte=0, mode__lte=5),
+                name='source_aggregate_mode_0_to_5',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(count__isnull=True) | models.Q(count__gte=0),
+                name='source_aggregate_nonnegative_or_null',
+            ),
+        ]
 
 
 class ScenarioRun(models.Model):

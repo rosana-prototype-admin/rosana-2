@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .engine import AnalyticsValidationError, _validate_primary
+from .engine import AnalyticsValidationError, _validate_primary, validate_legacy_combined
 from .models import BaselineDataset, ScenarioRun
 
 
@@ -10,7 +10,7 @@ class BaselineDatasetSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'dataset_key', 'version', 'scope', 'site', 'jcode',
             'reference_start', 'reference_end', 'source_type', 'source_name',
-            'source_version', 'estimation_method', 'primary_counts', 'human_primary',
+            'source_version', 'estimation_method', 'count_contract', 'primary_counts', 'human_primary',
             'vehicle_primary', 'provenance', 'completeness', 'uncertainty',
             'status', 'is_current', 'created_by', 'created_at', 'modified_at',
         ]
@@ -22,7 +22,10 @@ class BaselineDatasetSerializer(serializers.ModelSerializer):
         vehicle = attrs.get('vehicle_primary', getattr(self.instance, 'vehicle_primary', None))
         try:
             if primary:
-                _validate_primary(primary)
+                try:
+                    validate_legacy_combined(primary)
+                except AnalyticsValidationError:
+                    _validate_primary(primary)
             else:
                 _validate_primary(human, vehicle)
         except AnalyticsValidationError as exc:

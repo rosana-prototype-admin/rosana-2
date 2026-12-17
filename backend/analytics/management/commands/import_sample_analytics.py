@@ -8,7 +8,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from analytics.engine import PRIMARY_SHAPE, _validate_primary
+from analytics.engine import LEGACY_COMBINED_PRIMARY_SHAPE, validate_legacy_combined
 from analytics.models import BaselineDataset
 from cmfs.models import CMF, CMFCoefficient, CMFMetadata
 from geo.models import CountryCode, Jcode
@@ -66,7 +66,7 @@ def _parse_iowa_sheet(ws):
     if not jcode.startswith('US'):
         raise CommandError(f'Sheet {ws.title!r} has invalid J-Code {jcode!r}.')
 
-    primary = _nested(PRIMARY_SHAPE)
+    primary = _nested(LEGACY_COMBINED_PRIMARY_SHAPE)
     source_totals = {}
     blocks = _mode_rows(rows)
     for mode, start in blocks.items():
@@ -101,7 +101,7 @@ def _parse_iowa_sheet(ws):
                             primary[mode - 1][age][gender][level_index] = None
 
     try:
-        _validate_primary(primary)
+        validate_legacy_combined(primary)
     except ValueError as exc:
         raise CommandError(f'Sheet {ws.title!r} failed primary-array validation: {exc}') from exc
 
@@ -246,6 +246,7 @@ class Command(BaseCommand):
                 'source_name': path.name,
                 'source_version': '2016-2025 annualized',
                 'estimation_method': 'Annualized values supplied by workbook; no additional conversion.',
+                'count_contract': BaselineDataset.Contract.LEGACY,
                 'primary_counts': record['primary_counts'],
                 'provenance': {
                     'source_file': path.name,
@@ -257,7 +258,7 @@ class Command(BaseCommand):
                     'v_allocation': 'null_when_only_mode_total_is_supplied',
                 },
                 'completeness': {
-                    'array_shape': list(PRIMARY_SHAPE),
+                    'array_shape': list(LEGACY_COMBINED_PRIMARY_SHAPE),
                     'required_levels': ['K', 'A', 'B', 'C'],
                     'optional_levels': ['U', 'N', 'V'],
                     'v_demographic_detail': False,

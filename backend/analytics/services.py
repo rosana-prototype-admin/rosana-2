@@ -1,8 +1,15 @@
+"""Server-side Rev1G baseline and scenario calculation services."""
+
 from .engine import (
     AnalyticsValidationError,
+    HUMAN_PRIMARY_SHAPE,
+    VEHICLE_PRIMARY_SHAPE,
     _coerce_primary,
     _factor_at,
+    _is_number,
+    add_arrays,
     cellwise,
+    cohort,
     conserve_n,
     effective_cmf,
     pack,
@@ -15,97 +22,151 @@ def _add(left, right):
     return left + right
 
 
-def _add_arrays(left, right):
-    return [
-        [
-            [
-                [_add(left[m][a][g][s], right[m][a][g][s]) for s in range(7)]
-                for g in range(5)
-            ]
-            for a in range(7)
-        ]
-        for m in range(5)
-    ]
+def _add_vehicle(left, right):
+    return [_add(left[index], right[index]) for index in range(5)]
 
 
-def _scale_vector(values, factor):
-    return [None if value is None else value * factor for value in values]
+def _map_factor(value, operation):
+    if _is_number(value) or value is None:
+        return None if value is None else operation(value)
+    if not isinstance(value, list):
+        raise AnalyticsValidationError('A factor must be a number or a supported list shape.')
+    return [_map_factor(item, operation) for item in value]
 
 
-def _unavailable_categories(primary):
+def _unavailable_categories(human, vehicle):
     unavailable = []
-    for index, label in enumerate(('K', 'A', 'B', 'C', 'U', 'N', 'V')):
-        if any(primary[m][a][g][index] is None for m in range(5) for a in range(7) for g in range(5)):
+    for index, label in enumerate(('K', 'A', 'B', 'C', 'U', 'N')):
+        if any(
+            human[mode][index][cohort_index] is None
+            for mode in range(5)
+            for cohort_index in range(35)
+        ):
             unavailable.append(label)
+    if any(value is None for value in vehicle):
+        unavailable.append('V')
     return unavailable
 
 
-def _validate_factor(value, label, minimum=0, maximum=None):
-    for m in range(5):
-        for a in range(7):
-            for g in range(5):
-                for s in range(7):
-                    factor = _factor_at(value, m, a, g, s)
-                    if factor < minimum or (maximum is not None and factor > maximum):
-                        upper = f' and at most {maximum}' if maximum is not None else ''
-                        raise AnalyticsValidationError(f'{label} must be at least {minimum}{upper}.')
+def _validate_factor(value, label, minimum=0, maximum=None, vehicle=False):
+    cells = [(mode, 0, 0) for mode in range(5)] if vehicle else [
+        (mode, severity, cohort_index)
+        for mode in range(5) for severity in range(6) for cohort_index in range(35)
+    ]
+    for mode, severity, cohort_index in cells:
+        factor = _factor_at(value, mode, severity, cohort_index, vehicle=vehicle)
+        if factor is None:
+            continue
+        if factor < minimum or (maximum is not None and factor > maximum):
+            upper = f' and at most {maximum}' if maximum is not None else ''
+            raise AnalyticsValidationError(f'{label} must be at least {minimum}{upper}.')
+
+
+def _from_count_rows(baseline):
+    """Build independent cells from additive BaselineCount rows, if present."""
+    manager = getattr(baseline, 'counts', None)
+    if manager is None or not manager.exists():
+        return None
+    human = [[[None for _ in range(35)] for _ in range(6)] for _ in range(5)]
+    vehicle = [None for _ in range(5)]
+    for row in manager.all():
+        value = row.count if row.status != 'unavailable' else None
+        if row.severity == 'V':
+            if row.age != 0 or row.gender != 0:
+                raise AnalyticsValidationError('Vehicle baseline rows must use age=0 and gender=0.')
+            vehicle[row.mode - 1] = value
+        else:
+            if not (1 <= row.age <= 7 and 1 <= row.gender <= 5):
+                raise AnalyticsValidationError('Human baseline rows must use valid age and gender cohorts.')
+            human[row.mode - 1][('K', 'A', 'B', 'C', 'U', 'N').index(row.severity)][cohort(row.age, row.gender) - 1] = value
+    return human, vehicle
+
+
+def _baseline_primary(baseline):
+    rows = _from_count_rows(baseline)
+    if rows is not None:
+        return rows
+
+    human = getattr(baseline, 'human_primary_rev1g', None)
+    vehicle = getattr(baseline, 'vehicle_primary_rev1g', None)
+    if human and vehicle:
+        return _coerce_primary(human, vehicle)
+
+    human = getattr(baseline, 'human_primary', None)
+    vehicle = getattr(baseline, 'vehicle_primary', None)
+    if human and vehicle:
+        # The explicit split fields have an unambiguous legacy conversion.
+        return _coerce_primary(human, vehicle)
+    raise AnalyticsValidationError(
+        'Baseline has no Rev1G BaselineCount rows or explicit human/vehicle primary cells.'
+    )
+
+
+def _primary_output(human, vehicle, allow_negative=False):
+    return {
+        'human': human,
+        'vehicle': vehicle,
+        'runtime': pack(human, vehicle, allow_negative=allow_negative),
+    }
 
 
 def evaluate_p0(baseline, inputs):
-    """Evaluate the initial constant-CMF P0 contract for one baseline."""
+    """Evaluate one supported constant-CMF Rev1G scenario on the server."""
+    human_bcc, vehicle_bcc = _baseline_primary(baseline)
     ir0 = inputs.get('ir0', 0)
     ir1 = inputs.get('ir1', 1)
     cmf0 = inputs.get('cmf0', 1)
     cmf1 = inputs.get('cmf1', 1)
     ecmf = effective_cmf(ir0, ir1, cmf0, cmf1)
-    af = inputs.get('human_af', 1)
-    vehicle_af = inputs.get('vehicle_af', 1)
+    f0 = 1 if ir0 == 0 else 1 + ir0 * (cmf0 - 1)
+    f1 = 1 if ir1 == 0 else 1 + ir1 * (cmf1 - 1)
     vehicle_ecmf = inputs.get('vehicle_ecmf', ecmf)
-    _validate_factor(af, 'Human AF', minimum=0, maximum=1)
-    _validate_factor(vehicle_af, 'Vehicle AF', minimum=0, maximum=1)
-    if not isinstance(vehicle_ecmf, (int, float)) or vehicle_ecmf < 0:
+    if not _is_number(vehicle_ecmf) or vehicle_ecmf < 0:
         raise AnalyticsValidationError('Vehicle ECMF must be a non-negative number.')
 
-    combined = getattr(baseline, 'primary_counts', None)
-    if combined:
-        bcc_primary = combined
-        acc_primary = cellwise(bcc_primary, af, 1)
-        ccc_primary = cellwise(acc_primary, 1, ecmf - 1)
-        if inputs.get('severity_only', False) and inputs.get('conserve_n', True):
-            ccc_primary = conserve_n(ccc_primary)
-        pcc_primary = _add_arrays(bcc_primary, ccc_primary)
-        return {
-            'bcc': pack(bcc_primary),
-            'acc': pack(acc_primary),
-            'ccc': pack(ccc_primary, allow_negative=True),
-            'pcc': pack(pcc_primary),
-            'effective_cmf': ecmf,
-            'unavailable_categories': _unavailable_categories(bcc_primary),
-            'warnings': [
-                f'{category} baseline counts are unavailable; affected output cells remain unavailable.'
-                for category in _unavailable_categories(bcc_primary)
-            ],
-        }
+    human_af = inputs.get('human_af', 1)
+    vehicle_af = inputs.get('vehicle_af', 1)
+    _validate_factor(human_af, 'Human AF', minimum=0, maximum=1)
+    _validate_factor(vehicle_af, 'Vehicle AF', minimum=0, maximum=1, vehicle=True)
 
-    # Legacy records used a human array plus one V value per mode.
-    bcc_primary = _coerce_primary(baseline.human_primary, baseline.vehicle_primary)
-    acc_primary = cellwise(bcc_primary, af, 1)
-    ccc_primary = cellwise(acc_primary, 1, ecmf - 1)
+    human_acc = cellwise(human_bcc, human_af, 1)
+    vehicle_acc = cellwise(vehicle_bcc, vehicle_af, 1)
+    human_ccc = cellwise(human_acc, 1, ecmf - 1)
+    vehicle_ccc = cellwise(vehicle_acc, 1, vehicle_ecmf - 1)
+
     if inputs.get('severity_only', False) and inputs.get('conserve_n', True):
-        ccc_primary = conserve_n(ccc_primary)
-    pcc_primary = _add_arrays(bcc_primary, ccc_primary)
+        human_ccc = conserve_n(human_ccc)
+        vehicle_ccc = [0 for _ in range(5)]
 
-    unavailable = _unavailable_categories(bcc_primary)
+    human_pcc = add_arrays(human_bcc, human_ccc)
+    vehicle_pcc = _add_vehicle(vehicle_bcc, vehicle_ccc)
+    unavailable = _unavailable_categories(human_bcc, vehicle_bcc)
     warnings = [
         f'{category} baseline counts are unavailable; affected output cells remain unavailable.'
         for category in unavailable
     ]
+
+    bcc = _primary_output(human_bcc, vehicle_bcc)
+    acc = _primary_output(human_acc, vehicle_acc)
+    ccc = _primary_output(human_ccc, vehicle_ccc, allow_negative=True)
+    pcc = _primary_output(human_pcc, vehicle_pcc)
     return {
-        'bcc': pack(bcc_primary),
-        'acc': pack(acc_primary),
-        'ccc': pack(ccc_primary, allow_negative=True),
-        'pcc': pack(pcc_primary),
+        'bcc': bcc['runtime'],
+        'acc': acc['runtime'],
+        'ccc': ccc['runtime'],
+        'pcc': pcc['runtime'],
+        'bcc_human_primary': bcc['human'],
+        'bcc_vehicle_primary': bcc['vehicle'],
+        'acc_human_primary': acc['human'],
+        'acc_vehicle_primary': acc['vehicle'],
+        'ccc_human_primary': ccc['human'],
+        'ccc_vehicle_primary': ccc['vehicle'],
+        'pcc_human_primary': pcc['human'],
+        'pcc_vehicle_primary': pcc['vehicle'],
         'effective_cmf': ecmf,
+        'f0': f0,
+        'f1': f1,
+        'vehicle_effective_cmf': vehicle_ecmf,
         'unavailable_categories': unavailable,
         'warnings': warnings,
     }
