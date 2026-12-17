@@ -43,6 +43,132 @@
   max-width: 1000px;
 }
 
+.analysis-baseline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.analysis-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.analysis-section-heading h2 {
+  margin: 0;
+  color: var(--text-h);
+  font-size: var(--text-lg);
+}
+
+.analysis-section-heading p {
+  margin: 4px 0 0;
+}
+
+.analysis-validation-badge {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.analysis-validation-valid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.analysis-validation-incomplete,
+.analysis-validation-legacy {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.analysis-baseline-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.analysis-baseline-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.analysis-baseline-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+}
+
+.analysis-metric-label {
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.analysis-baseline-metrics strong {
+  color: var(--text-h);
+  font-size: var(--text-lg);
+}
+
+.analysis-unavailable-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.analysis-baseline-table-wrapper {
+  overflow-x: auto;
+}
+
+.analysis-baseline-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.analysis-baseline-table caption {
+  margin-bottom: 8px;
+  color: var(--text-h);
+  font-weight: var(--font-semibold);
+  text-align: left;
+}
+
+.analysis-baseline-table th,
+.analysis-baseline-table td {
+  padding: 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.analysis-baseline-table tbody th {
+  color: var(--text-h);
+  font-weight: var(--font-medium);
+}
+
+.analysis-baseline-warning {
+  padding: 12px;
+  border-left: 4px solid #d97706;
+  background: #fffbeb;
+  color: #78350f;
+}
+
+.analysis-baseline-warning ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
 .analysis-filter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

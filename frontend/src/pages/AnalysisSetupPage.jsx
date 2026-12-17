@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { getBaselineValidation, listBaselines } from '../api/baselines'
 import { listCmfs } from '../api/cmfs'
 import { formatDate } from '../utils/formatDate'
 import '../styles/editorForm.css'
@@ -11,6 +12,26 @@ const INITIAL_VALUES = {
   serviceLife: '',
 }
 
+const MODES = [1, 2, 3, 4, 5]
+const MODE_LABELS = {
+  1: 'Motor vehicle occupants',
+  2: 'Motorcyclists',
+  3: 'Bicyclists',
+  4: 'Pedestrians',
+  5: 'Other road users',
+}
+
+function formatCount(value, status) {
+  if (status === 'unavailable' || value === null || value === undefined) return 'Unavailable'
+  return Number.isInteger(Number(value)) ? String(Number(value)) : String(value)
+}
+
+function validationLabel(status) {
+  if (status === 'valid') return 'Ready'
+  if (status === 'legacy') return 'Legacy baseline'
+  return 'Needs review'
+}
+
 export default function AnalysisSetupPage() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -19,6 +40,11 @@ export default function AnalysisSetupPage() {
   const [selectedCmfIds, setSelectedCmfIds] = useState([])
   const [isLoadingCmfs, setIsLoadingCmfs] = useState(true)
   const [cmfError, setCmfError] = useState('')
+  const [baselines, setBaselines] = useState([])
+  const [selectedBaselineId, setSelectedBaselineId] = useState('')
+  const [baselineValidation, setBaselineValidation] = useState(null)
+  const [isLoadingBaseline, setIsLoadingBaseline] = useState(true)
+  const [baselineError, setBaselineError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -43,6 +69,57 @@ export default function AnalysisSetupPage() {
     }
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    async function loadBaselines() {
+      setIsLoadingBaseline(true)
+      try {
+        const data = await listBaselines(id)
+        if (!cancelled) {
+          setBaselines(data)
+          setSelectedBaselineId((current) => (
+            data.some((baseline) => String(baseline.id) === String(current))
+              ? current
+              : String(data[0]?.id ?? '')
+          ))
+          setBaselineValidation(data[0]?.validation ?? null)
+          setBaselineError('')
+        }
+      } catch {
+        if (!cancelled) setBaselineError('Unable to load baseline data. Please try again.')
+      } finally {
+        if (!cancelled) setIsLoadingBaseline(false)
+      }
+    }
+    loadBaselines()
+    return () => {
+      cancelled = true
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (!selectedBaselineId) return undefined
+    let cancelled = false
+    async function loadValidation() {
+      try {
+        const data = await getBaselineValidation(selectedBaselineId)
+        if (!cancelled) setBaselineValidation(data)
+      } catch {
+        if (!cancelled) setBaselineError('Unable to load baseline validation. Please try again.')
+      }
+    }
+    loadValidation()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedBaselineId])
+
+  const selectedBaseline = baselines.find((baseline) => String(baseline.id) === String(selectedBaselineId))
+  const validation = baselineValidation || selectedBaseline?.validation
+  const vehicleRows = selectedBaseline?.counts?.filter((row) => row.severity === 'V') ?? []
+  const vehicleByMode = Object.fromEntries(vehicleRows.map((row) => [row.mode, row]))
+  const canRunAnalysis = Boolean(selectedBaseline && validation?.status === 'valid')
+
   function handleChange(event) {
     const { name, value } = event.target
     setValues((current) => ({ ...current, [name]: value }))
@@ -62,6 +139,110 @@ export default function AnalysisSetupPage() {
         <div className="editor-title-row">
           <h1>Analysis Setup</h1>
         </div>
+
+        <section className="analysis-baseline-panel" aria-labelledby="analysis-baseline-heading">
+          <div className="analysis-section-heading">
+            <div>
+              <h2 id="analysis-baseline-heading">Baseline data</h2>
+              <p className="analysis-select-help">Rev1G independent cells are used for the analysis.</p>
+            </div>
+            {validation && (
+              <span className={`analysis-validation-badge analysis-validation-${validation.status}`}>
+                {validationLabel(validation.status)}
+              </span>
+            )}
+          </div>
+
+          {baselineError && <p className="form-error" role="alert">{baselineError}</p>}
+          {isLoadingBaseline ? (
+            <p className="text-sm">Loading baseline data…</p>
+          ) : baselines.length === 0 ? (
+            <p className="text-sm">No baseline data is available for this site yet.</p>
+          ) : (
+            <>
+              <label className="editor-field">
+                <span className="label">Baseline version</span>
+                <select
+                  value={selectedBaselineId}
+                  onChange={(event) => {
+                    const nextId = event.target.value
+                    setSelectedBaselineId(nextId)
+                    setBaselineValidation(
+                      baselines.find((baseline) => String(baseline.id) === nextId)?.validation ?? null,
+                    )
+                  }}
+                >
+                  {baselines.map((baseline) => (
+                    <option value={baseline.id} key={baseline.id}>
+                      {baseline.dataset_key} · version {baseline.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {validation && (
+                <div className="analysis-baseline-summary">
+                  <div className="analysis-baseline-metrics">
+                    <div>
+                      <span className="analysis-metric-label">Required K/A/B/C cells</span>
+                      <strong>{validation.required_cells.available} / {validation.required_cells.total}</strong>
+                    </div>
+                    <div>
+                      <span className="analysis-metric-label">Independent cells</span>
+                      <strong>{validation.counts.total}</strong>
+                    </div>
+                    <div>
+                      <span className="analysis-metric-label">Source aggregates</span>
+                      <strong>{validation.source_aggregates.total} / {validation.source_aggregates.expected}</strong>
+                    </div>
+                  </div>
+
+                  <div className="analysis-unavailable-summary" aria-label="Unavailable baseline counts">
+                    {['U', 'N', 'V'].map((severity) => (
+                      <span key={severity}>
+                        {severity}: {validation.unavailable_by_severity?.[severity] ?? 0} unavailable
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="analysis-baseline-table-wrapper">
+                    <table className="analysis-baseline-table">
+                      <caption>Vehicle totals by travel mode</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Mode</th>
+                          <th scope="col">Count</th>
+                          <th scope="col">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {MODES.map((mode) => {
+                          const row = vehicleByMode[mode]
+                          return (
+                            <tr key={mode}>
+                              <th scope="row">{MODE_LABELS[mode]}</th>
+                              <td>{formatCount(row?.count, row?.status)}</td>
+                              <td>{row?.status === 'unavailable' || row?.count == null ? 'Unavailable' : row.status}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {validation.issues?.length > 0 && (
+                    <div className="analysis-baseline-warning" role="status">
+                      <strong>Baseline needs attention before analysis:</strong>
+                      <ul>
+                        {validation.issues.map((issue) => <li key={issue}>{issue}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </section>
 
         <label className="editor-field">
           <span className="label">Project cost</span>
@@ -148,7 +329,9 @@ export default function AnalysisSetupPage() {
           </div>
         </section>
 
-        <button type="submit" className="editor-save">Run Analysis</button>
+        <button type="submit" className="editor-save" disabled={!canRunAnalysis}>
+          {canRunAnalysis ? 'Run Analysis' : 'Baseline review required'}
+        </button>
       </form>
     </main>
   )
