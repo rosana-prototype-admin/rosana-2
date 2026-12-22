@@ -86,6 +86,13 @@ with `validation.status: "invalid"` is incomplete for analysis. An
 must not be represented to users as validated research evidence. Scenario
 creation rejects a catalog CMF whose structural validation is invalid.
 
+CMF metadata may optionally include `applicability_factors`, a 5×7 matrix in
+`K/A/B/C/U/N/V` order. Set `inputs.use_catalog_applicability` to `true` to use
+that explicit mode/level matrix as the AF source. The engine applies the same
+factor across the seven age groups and five genders because joint ModCode,
+age, and gender distributions are not inferred. Otherwise the supplied
+`human_af` and `vehicle_af` values remain authoritative.
+
 Strategy responses expose the selected CMF's `parameter_metadata`. Each
 parameter declares its key, label, units, required flag, default, and optional
 numeric bounds. The Analysis Setup screen renders these declarations rather

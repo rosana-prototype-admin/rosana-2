@@ -9,6 +9,7 @@ from groups.models import Group
 
 from .config import CMF_MOD_CODE_OPTIONS, CMF_LOWER_LIMIT, CMF_UPPER_LIMIT
 from .models import CMF, CMFCoefficient, CMFMetadata, CMFUserPermission
+from .applicability import validate_applicability_factors
 from .validation import validate_cmf
 
 
@@ -19,7 +20,7 @@ METADATA_FIELDS = (
     'descr_en_us', 'descr_en_au', 'descr_en_ca', 'descr_fr_ca', 'descr_es',
     'cmf_math', 'mod_code1', 'mod_code2', 'mod_code3', 'mod_code4', 'mod_code5',
     'age_0004', 'age_0509', 'age_1014', 'age_1519', 'age_2064', 'age_65up',
-    'parameter_metadata', 'evidence_status', 'reference_condition', 'calibration_domain',
+    'parameter_metadata', 'applicability_factors', 'evidence_status', 'reference_condition', 'calibration_domain',
 )
 AGE_FIELDS = ('age_0004', 'age_0509', 'age_1014', 'age_1519', 'age_2064', 'age_65up')
 LEGACY_MOD_FIELDS = {
@@ -94,6 +95,12 @@ class CMFMetadataSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(f'Parameter {key!r} has invalid bounds.')
         return value
 
+    def validate_applicability_factors(self, value):
+        try:
+            return validate_applicability_factors(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
 
 class CMFUserPermissionSerializer(serializers.ModelSerializer):
     cmf_code = serializers.CharField(source='cmf.code', read_only=True)
@@ -122,6 +129,7 @@ class CMFSerializer(serializers.ModelSerializer):
     parameter_metadata = serializers.ListField(
         child=serializers.DictField(), required=False, allow_empty=True
     )
+    applicability_factors = serializers.JSONField(required=False, allow_null=True)
     evidence_status = serializers.ChoiceField(
         choices=CMFMetadata.EvidenceStatus.choices, required=False, write_only=True
     )
@@ -198,6 +206,12 @@ class CMFSerializer(serializers.ModelSerializer):
 
     def validate_parameter_metadata(self, value):
         return CMFMetadataSerializer().validate_parameter_metadata(value)
+
+    def validate_applicability_factors(self, value):
+        try:
+            return validate_applicability_factors(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

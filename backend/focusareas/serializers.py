@@ -64,5 +64,6 @@ class InterventionTypeSerializer(serializers.ModelSerializer):
             'evidence_status': metadata.evidence_status if metadata else 'unknown',
             'reference_condition': metadata.reference_condition if metadata else '',
             'calibration_domain': metadata.calibration_domain if metadata else {},
+            'applicability_factors': metadata.applicability_factors if metadata else [],
             'validation': validate_cmf(cmf),
         }

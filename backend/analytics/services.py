@@ -17,6 +17,7 @@ from .engine import (
 )
 from .models import BaselineCount, BaselineDataset
 from cmfs.parameter_metadata import get_parameter_metadata
+from cmfs.applicability import catalog_applicability
 from cmfs.validation import validate_cmf
 
 
@@ -27,6 +28,7 @@ CATALOG_SEVERITIES = HUMAN_SEVERITIES + ('V',)
 SCENARIO_CONTROL_INPUTS = {
     'use_catalog_cmf', 'severity_only', 'conserve_n', 'cmf0', 'cmf1', 'vehicle_ecmf',
     'project_cost', 'installation_cost', 'maintenance_cost', 'service_life', 'selected_cmf_ids',
+    'use_catalog_applicability',
 }
 
 
@@ -42,6 +44,8 @@ def validate_strategy_inputs(strategy, inputs):
         if not validation['ready_for_analysis']:
             issue = validation['issues'][0] if validation['issues'] else 'CMF validation failed.'
             raise AnalyticsValidationError(f'The selected catalog CMF is invalid: {issue}')
+    if inputs.get('use_catalog_applicability') and catalog_applicability(cmf) is None:
+        raise AnalyticsValidationError('The selected catalog CMF has no applicability factor matrix.')
     declared = get_parameter_metadata(cmf)
     declared_by_key = {item['key']: item for item in declared}
     for item in declared:
@@ -370,8 +374,17 @@ def evaluate_p0(baseline, inputs, strategy=None):
         vehicle_f1 = f1
         cmf = None
 
-    human_af = inputs.get('human_af', 1)
-    vehicle_af = inputs.get('vehicle_af', 1)
+    use_catalog_applicability = bool(
+        inputs.get('use_catalog_applicability', False) and use_catalog_cmf
+    )
+    if use_catalog_applicability:
+        catalog_factors = catalog_applicability(strategy.intervention_type.cmf)
+        if catalog_factors is None:
+            raise AnalyticsValidationError('The selected catalog CMF has no applicability factor matrix.')
+        human_af, vehicle_af = catalog_factors
+    else:
+        human_af = inputs.get('human_af', 1)
+        vehicle_af = inputs.get('vehicle_af', 1)
     _validate_factor(human_af, 'Human AF', minimum=0, maximum=1)
     _validate_factor(vehicle_af, 'Vehicle AF', minimum=0, maximum=1, vehicle=True)
 
@@ -415,6 +428,7 @@ def evaluate_p0(baseline, inputs, strategy=None):
         'vehicle_effective_cmf': vehicle_ecmf,
         'vehicle_f0': vehicle_f0,
         'vehicle_f1': vehicle_f1,
+        'applicability_source': 'catalog' if use_catalog_applicability else 'supplied',
         'cmf_source': 'catalog' if use_catalog_cmf else 'explicit',
         'cmf_code': getattr(cmf, 'code', None),
         'cmf_title': getattr(cmf, 'title', None),

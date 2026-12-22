@@ -492,7 +492,8 @@ class BaselineApiTests(APITestCase):
         metadata = CMFMetadata.objects.get(cmf=cmf)
         metadata.cmf_group1 = 'Test'
         metadata.cmf_math = CMFMetadata.Math.QUADRATIC
-        metadata.save(update_fields=['cmf_group1', 'cmf_math'])
+        metadata.applicability_factors = [[0.5] * 7 for _ in range(5)]
+        metadata.save(update_fields=['cmf_group1', 'cmf_math', 'applicability_factors'])
         CMFCoefficient.objects.bulk_create([
             CMFCoefficient(
                 cmf=cmf,
@@ -511,7 +512,10 @@ class BaselineApiTests(APITestCase):
             {
                 'baseline': self.baseline.pk,
                 'strategy': strategy.pk,
-                'inputs': {'ir0': 0, 'ir1': 1, 'human_af': 1, 'vehicle_af': 1},
+                'inputs': {
+                    'ir0': 0, 'ir1': 1, 'human_af': 1, 'vehicle_af': 1,
+                    'use_catalog_applicability': True,
+                },
             },
             format='json',
         )
@@ -520,6 +524,8 @@ class BaselineApiTests(APITestCase):
         self.assertEqual(response.data['engine_version'], 'p0-2')
         self.assertEqual(response.data['outputs']['cmf_source'], 'catalog')
         self.assertEqual(response.data['outputs']['cmf_title'], 'API Catalog CMF')
+        self.assertEqual(response.data['outputs']['applicability_source'], 'catalog')
+        self.assertEqual(response.data['outputs']['acc_human_primary'][0][0][0], 1.0)
         self.assertEqual(len(response.data['calculation_fingerprint']), 64)
         self.assertEqual(response.data['reproducibility']['status'], 'current')
 

@@ -1,6 +1,7 @@
 """Read-time validation and provenance reporting for CMFs."""
 
 from .config import CMF_MOD_CODE_OPTIONS, CMF_UPPER_LIMIT
+from .applicability import validate_applicability_factors
 from .models import CMFMetadata, CMFCoefficient
 
 
@@ -38,6 +39,11 @@ def validate_cmf(cmf):
             issues.append('Validated evidence requires a reference condition.')
         if not isinstance(metadata.calibration_domain, dict) or not metadata.calibration_domain:
             warnings.append('Calibration domain is not documented.')
+        if metadata.applicability_factors:
+            try:
+                validate_applicability_factors(metadata.applicability_factors)
+            except ValueError as exc:
+                issues.append(str(exc))
 
     rows = list(
         CMFCoefficient.objects.filter(cmf_id=cmf.pk)
@@ -76,5 +82,6 @@ def validate_cmf(cmf):
             'status': metadata.evidence_status if metadata else CMFMetadata.EvidenceStatus.UNKNOWN,
             'reference_condition': metadata.reference_condition if metadata else '',
             'calibration_domain': metadata.calibration_domain if metadata else {},
+            'applicability_factors': metadata.applicability_factors if metadata else [],
         },
     }

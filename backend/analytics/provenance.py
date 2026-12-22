@@ -30,7 +30,7 @@ def _cmf_snapshot(cmf):
         'descr_en_ca', 'descr_fr_ca', 'descr_es', 'cmf_math', 'mod_code1',
         'mod_code2', 'mod_code3', 'mod_code4', 'mod_code5', 'age_0004',
         'age_0509', 'age_1014', 'age_1519', 'age_2064', 'age_65up',
-        'parameter_metadata', 'evidence_status', 'reference_condition',
+        'parameter_metadata', 'applicability_factors', 'evidence_status', 'reference_condition',
         'calibration_domain',
     ).first()
     coefficients = list(

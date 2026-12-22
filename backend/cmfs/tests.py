@@ -88,6 +88,9 @@ class CMFApiTests(APITestCase):
             for travel_mode in range(1, 6)
             for severity in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
         ])
+        metadata = self.builtin.metadata
+        metadata.applicability_factors = [[0.5] * 7 for _ in range(5)]
+        metadata.save(update_fields=['applicability_factors'])
 
         response = self.client.get(f'/api/cmfs/{self.builtin.pk}/')
 
@@ -97,6 +100,7 @@ class CMFApiTests(APITestCase):
         self.assertTrue(validation['ready_for_analysis'])
         self.assertEqual(validation['coefficients']['total'], 35)
         self.assertTrue(validation['lookup']['mod_code1']['valid'])
+        self.assertEqual(response.data['applicability_factors'][0][0], 0.5)
         self.assertIn(validation['evidence']['status'], {'illustrative', 'validated', 'unknown'})
 
     def test_cmf_response_reports_invalid_stored_lookup_code(self):

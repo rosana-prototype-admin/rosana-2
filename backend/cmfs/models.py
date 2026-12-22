@@ -172,6 +172,9 @@ class CMFMetadata(models.Model):
     # Each item contains key, label, type, units, required, and optional
     # default/minimum/maximum/help_text fields.
     parameter_metadata = models.JSONField(default=list, blank=True)
+    # Optional explicit mode/level applicability. The seven columns are
+    # K/A/B/C/U/N/V; an empty value means the scenario supplies AF directly.
+    applicability_factors = models.JSONField(default=list, blank=True)
     evidence_status = models.CharField(
         max_length=16, choices=EvidenceStatus.choices, default=EvidenceStatus.UNKNOWN
     )

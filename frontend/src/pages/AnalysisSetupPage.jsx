@@ -20,6 +20,7 @@ const INITIAL_VALUES = {
   ti0: '',
   ti1: '',
   useCatalogCmf: true,
+  useCatalogApplicability: false,
   human_af: '1',
   vehicle_af: '1',
   vehicle_ecmf: '',
@@ -313,6 +314,7 @@ export default function AnalysisSetupPage() {
     const numberValue = (value) => Number(value)
     const inputs = {
       use_catalog_cmf: values.useCatalogCmf,
+      use_catalog_applicability: values.useCatalogApplicability,
       severity_only: values.severityOnly,
       conserve_n: values.conserveN,
       project_cost: numberValue(values.projectCost),
@@ -506,6 +508,17 @@ export default function AnalysisSetupPage() {
                     Evidence status: {selectedCmf.evidence_status || 'unknown'}
                     {selectedCmf.reference_condition ? ` · Reference: ${selectedCmf.reference_condition}` : ''}
                   </p>
+                  {selectedCmf.applicability_factors?.length > 0 && (
+                    <label className="analysis-checkbox-field">
+                      <input
+                        type="checkbox"
+                        name="useCatalogApplicability"
+                        checked={values.useCatalogApplicability}
+                        onChange={handleChange}
+                      />
+                      <span>Use this CMF&apos;s explicit mode/level applicability factors</span>
+                    </label>
+                  )}
                 </>
               )}
               {values.useCatalogCmf && !selectedStrategy?.intervention_type?.cmf && (
