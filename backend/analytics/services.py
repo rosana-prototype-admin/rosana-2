@@ -17,6 +17,7 @@ from .engine import (
 )
 from .models import BaselineCount, BaselineDataset
 from cmfs.parameter_metadata import get_parameter_metadata
+from cmfs.validation import validate_cmf
 
 
 REQUIRED_SEVERITIES = ('K', 'A', 'B', 'C')
@@ -36,6 +37,11 @@ def validate_strategy_inputs(strategy, inputs):
     cmf = getattr(getattr(strategy, 'intervention_type', None), 'cmf', None)
     if cmf is None:
         raise AnalyticsValidationError('The selected Strategy has no catalog CMF.')
+    if getattr(cmf, 'pk', None):
+        validation = validate_cmf(cmf)
+        if not validation['ready_for_analysis']:
+            issue = validation['issues'][0] if validation['issues'] else 'CMF validation failed.'
+            raise AnalyticsValidationError(f'The selected catalog CMF is invalid: {issue}')
     declared = get_parameter_metadata(cmf)
     declared_by_key = {item['key']: item for item in declared}
     for item in declared:

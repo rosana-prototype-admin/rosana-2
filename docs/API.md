@@ -79,6 +79,13 @@ inputs with the current records. Its status is `current`, `stale`, or
 `not_tracked`; stale runs include `changed_components` so consumers can require
 a rerun before presenting the result as current.
 
+CMF responses include a `validation` report with structural coefficient checks,
+lookup-code checks for all five ModCode fields, and evidence warnings. A CMF
+with `validation.status: "invalid"` is incomplete for analysis. An
+`evidence.status` of `illustrative` or `unknown` is reported as a warning and
+must not be represented to users as validated research evidence. Scenario
+creation rejects a catalog CMF whose structural validation is invalid.
+
 Strategy responses expose the selected CMF's `parameter_metadata`. Each
 parameter declares its key, label, units, required flag, default, and optional
 numeric bounds. The Analysis Setup screen renders these declarations rather

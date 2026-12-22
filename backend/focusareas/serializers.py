@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from cmfs.parameter_metadata import get_parameter_metadata
+from cmfs.validation import validate_cmf
 
 from .models import FocusArea, InterventionType
 
@@ -63,4 +64,5 @@ class InterventionTypeSerializer(serializers.ModelSerializer):
             'evidence_status': metadata.evidence_status if metadata else 'unknown',
             'reference_condition': metadata.reference_condition if metadata else '',
             'calibration_domain': metadata.calibration_domain if metadata else {},
+            'validation': validate_cmf(cmf),
         }

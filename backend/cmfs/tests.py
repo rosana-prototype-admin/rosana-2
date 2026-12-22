@@ -81,6 +81,38 @@ class CMFApiTests(APITestCase):
             1.25,
         )
 
+    def test_cmf_response_reports_lookup_and_coefficient_validation(self):
+        self.client.force_authenticate(user=self.user)
+        CMFCoefficient.objects.bulk_create([
+            CMFCoefficient(cmf=self.builtin, travel_mode=travel_mode, severity=severity, coefficient_b=1.0)
+            for travel_mode in range(1, 6)
+            for severity in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+        ])
+
+        response = self.client.get(f'/api/cmfs/{self.builtin.pk}/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        validation = response.data['validation']
+        self.assertEqual(validation['status'], 'valid')
+        self.assertTrue(validation['ready_for_analysis'])
+        self.assertEqual(validation['coefficients']['total'], 35)
+        self.assertTrue(validation['lookup']['mod_code1']['valid'])
+        self.assertIn(validation['evidence']['status'], {'illustrative', 'validated', 'unknown'})
+
+    def test_cmf_response_reports_invalid_stored_lookup_code(self):
+        metadata = self.builtin.metadata
+        metadata.mod_code1 = 'BAD01'
+        metadata.save(update_fields=['mod_code1'])
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(f'/api/cmfs/{self.builtin.pk}/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        validation = response.data['validation']
+        self.assertEqual(validation['status'], 'invalid')
+        self.assertFalse(validation['lookup']['mod_code1']['valid'])
+        self.assertTrue(any('mod_code1' in issue for issue in validation['issues']))
+
     def test_builtin_cmfs_are_read_only(self):
         self.client.force_authenticate(user=self.user)
 

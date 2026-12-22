@@ -9,6 +9,7 @@ from groups.models import Group
 
 from .config import CMF_MOD_CODE_OPTIONS, CMF_LOWER_LIMIT, CMF_UPPER_LIMIT
 from .models import CMF, CMFCoefficient, CMFMetadata, CMFUserPermission
+from .validation import validate_cmf
 
 
 TRAVEL_MODES = range(1, 6)
@@ -128,6 +129,7 @@ class CMFSerializer(serializers.ModelSerializer):
     calibration_domain = serializers.JSONField(required=False, write_only=True)
     coefficients = CMFCoefficientSerializer(many=True, required=False)
     coefficient_array = serializers.SerializerMethodField()
+    validation = serializers.SerializerMethodField()
     user_permissions = CMFUserPermissionSerializer(required=False, allow_null=True)
 
     # Flat metadata names are retained as an API compatibility layer. They
@@ -173,7 +175,7 @@ class CMFSerializer(serializers.ModelSerializer):
             'metadata', *METADATA_FIELDS, 'description', 'roadway_feature', 'vehicle',
             'manner_of_collision', 'contributing_circumstance', 'intoxication_status',
             'age_groups', 'crash_modification_factors', 'coefficients', 'coefficient_array',
-            'user_permissions',
+            'user_permissions', 'validation',
         ]
         read_only_fields = ['id', 'code', 'cmf_code', 'is_builtin', 'author', 'created_at', 'modified_at']
 
@@ -190,6 +192,9 @@ class CMFSerializer(serializers.ModelSerializer):
             [cells.get((travel_mode, severity), [0.0, 0.0, 0.0]) for severity in SEVERITIES]
             for travel_mode in TRAVEL_MODES
         ]
+
+    def get_validation(self, obj):
+        return validate_cmf(obj)
 
     def validate_parameter_metadata(self, value):
         return CMFMetadataSerializer().validate_parameter_metadata(value)

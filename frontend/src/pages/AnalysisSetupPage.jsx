@@ -297,6 +297,7 @@ export default function AnalysisSetupPage() {
       && validation?.status === 'valid'
       && selectedStrategyId
       && (!values.useCatalogCmf || selectedStrategy?.intervention_type?.cmf)
+      && (!values.useCatalogCmf || selectedCmf?.validation?.status === 'valid')
       && !isRunningScenario,
   )
 
@@ -495,6 +496,12 @@ export default function AnalysisSetupPage() {
               {selectedStrategy?.intervention_type?.cmf?.title && (
                 <>
                   <p className="analysis-select-help">CMF: {selectedCmf.title}</p>
+                  {selectedCmf.validation && (
+                    <p className={selectedCmf.validation.status === 'valid' ? 'analysis-select-help' : 'form-error'} role="status">
+                      CMF validation: {selectedCmf.validation.status}
+                      {selectedCmf.validation.issues?.length > 0 ? ` — ${selectedCmf.validation.issues[0]}` : ''}
+                    </p>
+                  )}
                   <p className="analysis-select-help">
                     Evidence status: {selectedCmf.evidence_status || 'unknown'}
                     {selectedCmf.reference_condition ? ` · Reference: ${selectedCmf.reference_condition}` : ''}
