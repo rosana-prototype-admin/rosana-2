@@ -8,6 +8,7 @@ from projects.models import Site
 from projects.permissions import can_read, enforce_site_write_access
 
 from .models import BaselineDataset, ScenarioRun
+from .provenance import build_scenario_snapshot, fingerprint_snapshot
 from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
 from .services import evaluate_p0, validate_baseline, validate_strategy_inputs
 
@@ -97,6 +98,7 @@ class SiteScenarioListCreateView(SiteScopedView):
         inputs = serializer.validated_data['inputs']
         try:
             validate_strategy_inputs(strategy, inputs)
+            calculation_snapshot = build_scenario_snapshot(baseline, strategy, inputs)
             outputs = evaluate_p0(baseline, inputs, strategy=strategy)
         except (TypeError, ValueError, KeyError) as exc:
             raise ValidationError({'inputs': str(exc)}) from exc
@@ -106,6 +108,8 @@ class SiteScenarioListCreateView(SiteScopedView):
             strategy=strategy,
             engine_version='p0-2',
             inputs=inputs,
+            calculation_snapshot=calculation_snapshot,
+            calculation_fingerprint=fingerprint_snapshot(calculation_snapshot),
             outputs=outputs,
             warnings=outputs.get('warnings', []),
             created_by=request.user,

@@ -210,6 +210,8 @@ class ScenarioRun(models.Model):
     )
     engine_version = models.CharField(max_length=32, default='p0-1')
     inputs = models.JSONField(default=dict)
+    calculation_snapshot = models.JSONField(default=dict, blank=True)
+    calculation_fingerprint = models.CharField(max_length=64, blank=True, default='')
     outputs = models.JSONField(default=dict)
     warnings = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.COMPLETED)

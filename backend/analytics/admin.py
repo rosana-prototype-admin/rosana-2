@@ -12,7 +12,7 @@ class BaselineDatasetAdmin(admin.ModelAdmin):
 
 @admin.register(ScenarioRun)
 class ScenarioRunAdmin(admin.ModelAdmin):
-    list_display = ('id', 'site', 'baseline', 'strategy', 'status', 'created_at')
+    list_display = ('id', 'site', 'baseline', 'strategy', 'status', 'calculation_fingerprint', 'created_at')
     list_filter = ('status', 'engine_version')
 
 

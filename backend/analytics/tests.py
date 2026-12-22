@@ -520,3 +520,13 @@ class BaselineApiTests(APITestCase):
         self.assertEqual(response.data['engine_version'], 'p0-2')
         self.assertEqual(response.data['outputs']['cmf_source'], 'catalog')
         self.assertEqual(response.data['outputs']['cmf_title'], 'API Catalog CMF')
+        self.assertEqual(len(response.data['calculation_fingerprint']), 64)
+        self.assertEqual(response.data['reproducibility']['status'], 'current')
+
+        self.baseline.source_name = 'updated after run'
+        self.baseline.save(update_fields=['source_name', 'modified_at'])
+        detail = self.client.get(f"/api/scenarios/{response.data['id']}/")
+
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data['reproducibility']['status'], 'stale')
+        self.assertIn('baseline', detail.data['reproducibility']['changed_components'])

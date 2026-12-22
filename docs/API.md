@@ -72,6 +72,13 @@ unavailable categories, and warnings.
 severity-only N conservation rule; it is not applied to prevention or combined
 strategies.
 
+Each stored scenario also includes a `calculation_fingerprint` and a
+`reproducibility` report. The report compares the stored baseline, Strategy,
+catalog/custom CMF coefficients and metadata, selected CMF IDs, and calculation
+inputs with the current records. Its status is `current`, `stale`, or
+`not_tracked`; stale runs include `changed_components` so consumers can require
+a rerun before presenting the result as current.
+
 Strategy responses expose the selected CMF's `parameter_metadata`. Each
 parameter declares its key, label, units, required flag, default, and optional
 numeric bounds. The Analysis Setup screen renders these declarations rather

@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from .engine import AnalyticsValidationError, _validate_primary, validate_legacy_combined
 from .models import BaselineCount, BaselineDataset, BaselineSourceAggregate, ScenarioRun
+from .provenance import scenario_reproducibility
 from .services import _baseline_primary, validate_baseline
 
 
@@ -73,17 +74,24 @@ class BaselineDatasetSerializer(serializers.ModelSerializer):
 
 
 class ScenarioRunSerializer(serializers.ModelSerializer):
+    reproducibility = serializers.SerializerMethodField()
+
     class Meta:
         model = ScenarioRun
         fields = [
             'id', 'site', 'baseline', 'strategy', 'engine_version', 'inputs',
-            'outputs', 'warnings', 'status', 'created_by', 'created_at',
+            'calculation_fingerprint', 'reproducibility', 'outputs', 'warnings',
+            'status', 'created_by', 'created_at',
         ]
         read_only_fields = [
             'id', 'site', 'outputs', 'warnings', 'status', 'created_by',
             'created_at', 'engine_version',
+            'calculation_fingerprint',
         ]
         extra_kwargs = {'strategy': {'required': True}}
+
+    def get_reproducibility(self, instance):
+        return scenario_reproducibility(instance)
 
     def validate_inputs(self, value):
         if not isinstance(value, dict):

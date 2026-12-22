@@ -92,6 +92,7 @@ function resultValue(runtime, modeIndex, levelIndex) {
 function ScenarioResults({ scenario }) {
   const outputs = scenario?.outputs
   if (!outputs) return null
+  const reproducibility = scenario.reproducibility
 
   return (
     <section className="editor-card analysis-results-panel" aria-labelledby="analysis-results-heading">
@@ -110,6 +111,17 @@ function ScenarioResults({ scenario }) {
         <span>F1: <strong>{formatFactor(outputs.f1)}</strong></span>
         <span>Vehicle ECMF: <strong>{formatFactor(outputs.vehicle_effective_cmf)}</strong></span>
       </div>
+
+      {reproducibility && (
+        <div className={reproducibility.status === 'stale' ? 'analysis-baseline-warning' : 'analysis-select-help'} role="status">
+          <strong>Reproducibility: {reproducibility.status.replace('_', ' ')}</strong>
+          {reproducibility.status === 'stale' && (
+            <span> — changed: {reproducibility.changed_components.join(', ') || 'source data'}.</span>
+          )}
+          {reproducibility.status === 'current' && <span> — stored fingerprint matches the current source data.</span>}
+          {reproducibility.status === 'not_tracked' && <span> — this run predates calculation snapshots.</span>}
+        </div>
+      )}
 
       <div className="analysis-results-table-wrapper">
         <table className="analysis-results-table">
