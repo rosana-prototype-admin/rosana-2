@@ -26,3 +26,8 @@ export async function runScenarioSensitivity(id, parameters) {
   const { data } = await client.post(`/scenarios/${id}/sensitivity/`, { parameters })
   return data
 }
+
+export async function runScenarioUncertainty(id, parameters) {
+  const { data } = await client.post(`/scenarios/${id}/uncertainty/`, { parameters })
+  return data
+}

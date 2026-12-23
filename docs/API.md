@@ -62,6 +62,7 @@ These endpoints do not require authentication:
   - `GET /api/sites/<site-id>/scenarios/compare/?run_ids=<id>,<id>` compares completed runs using the same baseline.
   - `GET /api/scenarios/<scenario-id>/` retrieves a stored result.
   - `POST /api/scenarios/<scenario-id>/sensitivity/` evaluates explicit one-at-a-time parameter values without saving new runs.
+  - `POST /api/scenarios/<scenario-id>/uncertainty/` evaluates explicit low/high parameter intervals without saving new runs.
 
 The initial scenario operation accepts a baseline, one Strategy, and explicit
 `inputs`. When a Strategy has a catalog CMF, it is used by default; the request
@@ -87,6 +88,11 @@ return one case per value with outcome totals, economic summary, warnings, and
 the source run fingerprint. Values are validated by the same Strategy and CMF
 rules as a normal scenario run; sensitivity cases are exploratory and are not
 persisted as ScenarioRun records.
+
+Uncertainty requests use `{"parameters": {"ir1": {"low": 0.5, "high": 1.0}}}`.
+The response uses the two endpoint results to produce low/high outcome and
+economic ranges. It reports `probability_model: "not_supplied"`; these are
+deterministic endpoint intervals, not confidence or credible intervals.
 
 Each stored scenario also includes a `calculation_fingerprint` and a
 `reproducibility` report. The report compares the stored baseline, Strategy,

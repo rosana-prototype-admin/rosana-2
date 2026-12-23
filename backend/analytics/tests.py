@@ -649,6 +649,18 @@ class BaselineApiTests(APITestCase):
         self.assertEqual(sensitivity.data['cases'][0]['parameter'], 'ir1')
         self.assertIn('economic', sensitivity.data['cases'][0])
 
+        uncertainty = self.client.post(
+            f"/api/scenarios/{response.data['id']}/uncertainty/",
+            {'parameters': {'ir1': {'low': 0.5, 'high': 1.0}}},
+            format='json',
+        )
+
+        self.assertEqual(uncertainty.status_code, status.HTTP_200_OK, uncertainty.data)
+        self.assertEqual(uncertainty.data['method'], 'endpoint_interval')
+        self.assertEqual(uncertainty.data['probability_model'], 'not_supplied')
+        self.assertEqual(uncertainty.data['cases'][0]['bounds']['low'], 0.5)
+        self.assertIn('low', uncertainty.data['cases'][0]['outcomes']['K']['avoided'])
+
         self.baseline.source_name = 'updated after run'
         self.baseline.save(update_fields=['source_name', 'modified_at'])
         detail = self.client.get(f"/api/scenarios/{response.data['id']}/")

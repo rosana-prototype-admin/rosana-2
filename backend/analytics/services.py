@@ -647,6 +647,62 @@ def sensitivity_analysis(run, parameters):
     }
 
 
+def uncertainty_interval_analysis(run, parameters):
+    """Evaluate explicit low/high parameter bounds without probability claims."""
+    if not isinstance(parameters, dict) or not parameters:
+        raise AnalyticsValidationError('parameters must be a non-empty object.')
+    if len(parameters) > 10:
+        raise AnalyticsValidationError('An uncertainty request may contain at most 10 parameters.')
+    cases = []
+    for parameter, bounds in parameters.items():
+        if not isinstance(bounds, dict) or set(bounds) != {'low', 'high'}:
+            raise AnalyticsValidationError(
+                f'Uncertainty bounds for {parameter} must contain only numeric low and high values.'
+            )
+        low = bounds['low']
+        high = bounds['high']
+        if isinstance(low, bool) or isinstance(high, bool) or not _is_number(low) or not _is_number(high):
+            raise AnalyticsValidationError(f'Uncertainty bounds for {parameter} must be numeric.')
+        if low > high:
+            raise AnalyticsValidationError(f'Uncertainty low bound cannot exceed high bound for {parameter}.')
+        sensitivity = sensitivity_analysis(run, {parameter: [low, high]})
+        endpoint_cases = sensitivity['cases']
+        low_case, high_case = endpoint_cases
+
+        def value_interval(values):
+            if any(value is None for value in values):
+                return {'low': None, 'high': None}
+            return {'low': min(values), 'high': max(values)}
+
+        outcome_intervals = {
+            level: {
+                metric: value_interval([case['outcomes'][level][metric] for case in endpoint_cases])
+                for metric in ('baseline', 'proposed', 'avoided')
+            }
+            for level in ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+        }
+        economic_intervals = {
+            metric: value_interval([case['economic'][metric] for case in endpoint_cases])
+            for metric in ('lifecycle_cost', 'avoided_human_total', 'avoided_vehicle_total', 'cost_per_avoided_human')
+        }
+        cases.append({
+            'parameter': parameter,
+            'bounds': {'low': low, 'high': high},
+            'outcomes': outcome_intervals,
+            'economic': economic_intervals,
+            'warnings': sorted(set(low_case['warnings'] + high_case['warnings'])),
+        })
+    return {
+        'scenario_id': run.pk,
+        'baseline_id': run.baseline_id,
+        'source_calculation_fingerprint': run.calculation_fingerprint,
+        'reproducibility': scenario_reproducibility(run),
+        'method': 'endpoint_interval',
+        'probability_model': 'not_supplied',
+        'cases': cases,
+    }
+
+
 def compare_scenario_runs(runs):
     """Build comparable severity totals for completed runs on one baseline."""
     runs = list(runs)

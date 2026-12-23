@@ -14,6 +14,7 @@ from .services import (
     compare_scenario_runs,
     evaluate_p0,
     sensitivity_analysis,
+    uncertainty_interval_analysis,
     validate_baseline,
     validate_strategy_inputs,
 )
@@ -179,6 +180,25 @@ class ScenarioSensitivityView(APIView):
             raise PermissionDenied('You do not have access to this scenario.')
         try:
             report = sensitivity_analysis(run, request.data.get('parameters'))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValidationError({'parameters': str(exc)}) from exc
+        return Response(report)
+
+
+class ScenarioUncertaintyView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        run = get_object_or_404(
+            ScenarioRun.objects.select_related(
+                'site__project__opportunity__lead_agency', 'baseline', 'strategy__intervention_type'
+            ).prefetch_related('baseline__counts', 'baseline__source_aggregates'),
+            pk=pk,
+        )
+        if not can_read(request.user, run.site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this scenario.')
+        try:
+            report = uncertainty_interval_analysis(run, request.data.get('parameters'))
         except (TypeError, ValueError, KeyError) as exc:
             raise ValidationError({'parameters': str(exc)}) from exc
         return Response(report)
