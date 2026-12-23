@@ -102,6 +102,16 @@ Strategy parameters. CMF metadata also reports `evidence_status`,
 `reference_condition`, and `calibration_domain`; these are provenance fields,
 not claims that an illustrative CMF is validated.
 
+Baseline `validation.n_v` reports optional no-injury (`N`) and damaged-vehicle
+(`V`) completeness without treating a missing value as zero. A cell with
+`count: 0` is reported as `known_zero`; a null or unavailable cell is reported
+as `unavailable`. For vehicle data, `status: "source_total_only"` means a
+mode-level V total exists in `source_aggregates`, but no age/gender allocation
+was supplied. `source_total`, `allocated_total`, and
+`allocation_difference` are included when applicable. These N/V warnings do
+not block analysis when required K/A/B/C cells are complete, but consumers
+should label affected N/V results as partial.
+
 ## Error handling
 
 Validation errors are returned with HTTP 400 and field names where possible.

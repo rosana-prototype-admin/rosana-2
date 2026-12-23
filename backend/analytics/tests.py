@@ -410,6 +410,55 @@ class BaselineModelTests(TestCase):
         self.assertEqual(report['unavailable_by_severity']['U'], 175)
         self.assertEqual(report['unavailable_by_severity']['V'], 5)
 
+    def test_validation_distinguishes_known_zero_from_unavailable_n_cells(self):
+        BaselineCount.objects.create(
+            baseline=self.baseline, mode=1, severity='N', age=1, gender=1, count=0,
+        )
+        BaselineCount.objects.create(
+            baseline=self.baseline, mode=1, severity='N', age=1, gender=2, count=None,
+            status=BaselineCount.Status.UNAVAILABLE,
+        )
+
+        report = validate_baseline(self.baseline)
+
+        self.assertEqual(report['n_v']['N']['status'], 'partial')
+        self.assertEqual(report['n_v']['N']['available'], 1)
+        self.assertEqual(report['n_v']['N']['known_zero'], 1)
+        self.assertEqual(report['n_v']['N']['unavailable'], 174)
+
+    def test_validation_reports_vehicle_source_total_without_fake_allocation(self):
+        for mode in range(1, 6):
+            BaselineSourceAggregate.objects.create(
+                baseline=self.baseline, mode=mode, severity='V', count=10 * mode,
+                units='vehicles',
+            )
+
+        report = validate_baseline(self.baseline)
+
+        self.assertEqual(report['n_v']['V']['status'], 'source_total_only')
+        self.assertEqual(report['n_v']['V']['source_total'], 150)
+        self.assertEqual(report['n_v']['V']['allocated_total'], 0)
+        self.assertIsNone(report['n_v']['V']['allocation_difference'])
+        self.assertIn('mode level', report['n_v_warnings'][0])
+
+    def test_validation_reconciles_complete_vehicle_allocation(self):
+        for mode in range(1, 6):
+            BaselineCount.objects.create(
+                baseline=self.baseline, mode=mode, severity='V', age=0, gender=0,
+                count=mode,
+            )
+            BaselineSourceAggregate.objects.create(
+                baseline=self.baseline, mode=mode, severity='V', count=mode,
+                units='vehicles',
+            )
+
+        report = validate_baseline(self.baseline)
+
+        self.assertEqual(report['n_v']['V']['status'], 'complete')
+        self.assertEqual(report['n_v']['V']['source_total'], 15)
+        self.assertEqual(report['n_v']['V']['allocated_total'], 15)
+        self.assertEqual(report['n_v']['V']['allocation_difference'], 0)
+
 
 class BaselineApiTests(APITestCase):
     def setUp(self):

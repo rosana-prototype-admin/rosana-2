@@ -432,6 +432,20 @@ export default function AnalysisSetupPage() {
                     ))}
                   </div>
 
+                  {validation.n_v && (
+                    <div className="analysis-unavailable-summary" aria-label="No-injury and damaged-vehicle completeness">
+                      <span>
+                        N allocation: {validation.n_v.N.status} ({validation.n_v.N.available} / {validation.n_v.N.total})
+                      </span>
+                      <span>
+                        V allocation: {validation.n_v.V.status} ({validation.n_v.V.available} / {validation.n_v.V.total})
+                      </span>
+                      {validation.n_v.V.source_total !== null && validation.n_v.V.source_total !== undefined && (
+                        <span>V source total: {formatResult(validation.n_v.V.source_total)}</span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="analysis-baseline-table-wrapper">
                     <table className="analysis-baseline-table">
                       <caption>Vehicle totals by travel mode</caption>
@@ -462,6 +476,14 @@ export default function AnalysisSetupPage() {
                       <strong>Baseline needs attention before analysis:</strong>
                       <ul>
                         {validation.issues.map((issue) => <li key={issue}>{issue}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {validation.n_v_warnings?.length > 0 && (
+                    <div className="analysis-baseline-warning" role="status">
+                      <strong>Partial N/V data:</strong>
+                      <ul>
+                        {validation.n_v_warnings.map((warning) => <li key={warning}>{warning}</li>)}
                       </ul>
                     </div>
                   )}

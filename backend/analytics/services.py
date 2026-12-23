@@ -176,6 +176,10 @@ def validate_baseline(baseline):
             'required_cells': {'total': 0, 'available': 0, 'missing': 0},
             'missing_required': [],
             'unavailable_by_severity': {},
+            'n_v': {
+                'N': {'status': 'not_provided', 'total': 0, 'available': 0, 'known_zero': 0, 'unavailable': 0},
+                'V': {'status': 'not_provided', 'total': 0, 'available': 0, 'known_zero': 0, 'unavailable': 0},
+            },
             'source_aggregates': {'total': 0, 'expected': 0, 'missing': 0},
             'issues': ['This baseline uses the legacy JSON count contract.'],
         }
@@ -196,6 +200,65 @@ def validate_baseline(baseline):
     missing_required = []
     unavailable_by_severity = {severity: 0 for severity in ('U', 'N', 'V')}
     row_map = {(row.mode, row.severity, row.age, row.gender): row for row in rows}
+
+    def cell_state(row):
+        if row is None or row.status == BaselineCount.Status.UNAVAILABLE or row.count is None:
+            return 'unavailable'
+        if row.count == 0:
+            return 'known_zero'
+        return 'available'
+
+    def allocation_report(severity, expected_cells, cells):
+        states = [cell_state(row) for row in cells]
+        available = sum(state != 'unavailable' for state in states)
+        known_zero = sum(state == 'known_zero' for state in states)
+        unavailable = states.count('unavailable')
+        if available == 0:
+            status = 'unavailable'
+        elif available < expected_cells:
+            status = 'partial'
+        else:
+            status = 'complete'
+        return {
+            'status': status,
+            'total': expected_cells,
+            'available': available,
+            'known_zero': known_zero,
+            'unavailable': unavailable,
+        }
+
+    n_cells = [
+        row_map.get((mode, BaselineCount.Severity.N, age, gender))
+        for mode in range(1, 6)
+        for age in range(1, 8)
+        for gender in range(1, 6)
+    ]
+    v_cells = [row_map.get((mode, BaselineCount.Severity.V, 0, 0)) for mode in range(1, 6)]
+    n_v = {
+        'N': allocation_report(BaselineCount.Severity.N, 5 * 7 * 5, n_cells),
+        'V': allocation_report(BaselineCount.Severity.V, 5, v_cells),
+    }
+    source_v = {}
+    if aggregate_manager is not None:
+        source_v = {
+            row.mode: row for row in aggregate_manager.filter(severity=BaselineCount.Severity.V)
+        }
+    v_source_total = sum(
+        row.count for row in source_v.values() if row.count is not None
+    ) if source_v else None
+    v_allocated_total = sum(row.count for row in v_cells if cell_state(row) != 'unavailable')
+    n_v['V'].update({
+        'source_total': v_source_total,
+        'allocated_total': v_allocated_total,
+        'allocation_difference': (
+            v_allocated_total - v_source_total
+            if v_source_total is not None and n_v['V']['status'] == 'complete'
+            else None
+        ),
+    })
+    if v_source_total is not None and n_v['V']['status'] != 'complete':
+        n_v['V']['status'] = 'source_total_only' if n_v['V']['available'] == 0 else 'partial'
+
     for mode in range(1, 6):
         for severity in HUMAN_SEVERITIES:
             for age in range(1, 8):
@@ -224,6 +287,13 @@ def validate_baseline(baseline):
         issues.append('Required K/A/B/C human cells are missing or unavailable.')
     if aggregate_total < aggregate_expected:
         issues.append('Source aggregate totals are incomplete.')
+    n_v_warnings = []
+    if n_v['V']['status'] == 'source_total_only':
+        n_v_warnings.append('Damaged-vehicle totals are available only at mode level; age/gender allocation is unavailable.')
+    elif n_v['V']['status'] == 'partial':
+        n_v_warnings.append('Damaged-vehicle allocation is incomplete.')
+    if n_v['N']['status'] in {'unavailable', 'partial'}:
+        n_v_warnings.append('No-injury N cells are incomplete; results will be labeled as partial for N.')
     status = 'valid' if not issues else 'incomplete'
     return {
         'contract': contract,
@@ -236,6 +306,8 @@ def validate_baseline(baseline):
         },
         'missing_required': missing_required,
         'unavailable_by_severity': unavailable_by_severity,
+        'n_v': n_v,
+        'n_v_warnings': n_v_warnings,
         'source_aggregates': {
             'total': aggregate_total,
             'expected': aggregate_expected,
@@ -400,10 +472,12 @@ def evaluate_p0(baseline, inputs, strategy=None):
     human_pcc = add_arrays(human_bcc, human_ccc)
     vehicle_pcc = _add_vehicle(vehicle_bcc, vehicle_ccc)
     unavailable = _unavailable_categories(human_bcc, vehicle_bcc)
+    baseline_quality = validate_baseline(baseline)
     warnings = [
         f'{category} baseline counts are unavailable; affected output cells remain unavailable.'
         for category in unavailable
     ]
+    warnings.extend(baseline_quality.get('n_v_warnings', []))
 
     bcc = _primary_output(human_bcc, vehicle_bcc)
     acc = _primary_output(human_acc, vehicle_acc)
@@ -433,5 +507,6 @@ def evaluate_p0(baseline, inputs, strategy=None):
         'cmf_code': getattr(cmf, 'code', None),
         'cmf_title': getattr(cmf, 'title', None),
         'unavailable_categories': unavailable,
+        'baseline_n_v': baseline_quality.get('n_v', {}),
         'warnings': warnings,
     }
