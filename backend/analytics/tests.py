@@ -29,6 +29,7 @@ from .engine import (
 )
 from .services import (
     _baseline_primary,
+    compare_scenario_runs,
     evaluate_p0,
     validate_baseline,
     validate_strategy_inputs,
@@ -46,6 +47,35 @@ def empty_human():
 
 
 class CountContractTests(SimpleTestCase):
+    def test_compare_scenario_runs_aggregates_severity_totals(self):
+        def runtime(human_value, vehicle_value):
+            output = [[[None for _ in range(36)] for _ in range(8)] for _ in range(6)]
+            for mode in range(1, 6):
+                for severity in range(1, 7):
+                    for cohort_index in range(1, 36):
+                        output[mode][severity][cohort_index] = human_value
+                output[mode][7][0] = vehicle_value
+            return output
+
+        first = SimpleNamespace(
+            pk=11, baseline_id=3, strategy_id=4, strategy=SimpleNamespace(__str__=lambda self: 'Strategy A'),
+            status='completed', outputs={'bcc': runtime(2, 4), 'pcc': runtime(1, 3)},
+            calculation_fingerprint='a', calculation_snapshot={}, inputs={}, warnings=[], created_at=None,
+        )
+        second = SimpleNamespace(
+            pk=12, baseline_id=3, strategy_id=5, strategy=SimpleNamespace(__str__=lambda self: 'Strategy B'),
+            status='completed', outputs={'bcc': runtime(2, 4), 'pcc': runtime(0.5, 2)},
+            calculation_fingerprint='b', calculation_snapshot={}, inputs={}, warnings=[], created_at=None,
+        )
+
+        report = compare_scenario_runs([first, second])
+
+        self.assertEqual(report['run_count'], 2)
+        self.assertEqual(report['comparisons'][0]['totals']['K']['baseline'], 350)
+        self.assertEqual(report['comparisons'][0]['totals']['K']['avoided'], 175)
+        self.assertEqual(report['comparisons'][0]['totals']['V']['baseline'], 20)
+        self.assertEqual(report['comparisons'][1]['totals']['K']['reduction_rate'], 0.75)
+
     def test_strategy_parameter_metadata_enforces_required_and_declared_inputs(self):
         cmf = SimpleNamespace(
             metadata=SimpleNamespace(parameter_metadata=[{

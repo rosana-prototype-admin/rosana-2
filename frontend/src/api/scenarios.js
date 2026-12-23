@@ -14,3 +14,10 @@ export async function getScenario(id) {
   const { data } = await client.get(`/scenarios/${id}/`)
   return data
 }
+
+export async function compareScenarios(siteId, runIds) {
+  const { data } = await client.get(`/sites/${siteId}/scenarios/compare/`, {
+    params: { run_ids: runIds.join(',') },
+  })
+  return data
+}

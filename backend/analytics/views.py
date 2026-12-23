@@ -10,7 +10,7 @@ from projects.permissions import can_read, enforce_site_write_access
 from .models import BaselineDataset, ScenarioRun
 from .provenance import build_scenario_snapshot, fingerprint_snapshot
 from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
-from .services import evaluate_p0, validate_baseline, validate_strategy_inputs
+from .services import compare_scenario_runs, evaluate_p0, validate_baseline, validate_strategy_inputs
 
 
 class SiteScopedView(APIView):
@@ -115,6 +115,35 @@ class SiteScenarioListCreateView(SiteScopedView):
             created_by=request.user,
         )
         return Response(ScenarioRunSerializer(run).data, status=201)
+
+
+class SiteScenarioComparisonView(SiteScopedView):
+    def get(self, request, site_pk):
+        site = self.get_site(request, site_pk)
+        raw_ids = request.query_params.get('run_ids', '')
+        if not raw_ids:
+            raise ValidationError({'run_ids': 'Provide comma-separated scenario run IDs to compare.'})
+        try:
+            run_ids = [int(value.strip()) for value in raw_ids.split(',') if value.strip()]
+        except ValueError as exc:
+            raise ValidationError({'run_ids': 'Scenario run IDs must be integers.'}) from exc
+        if len(run_ids) < 2:
+            raise ValidationError({'run_ids': 'Provide at least two scenario run IDs to compare.'})
+        if len(set(run_ids)) != len(run_ids):
+            raise ValidationError({'run_ids': 'Scenario run IDs must be unique.'})
+        rows = ScenarioRun.objects.filter(
+            site=site, pk__in=run_ids,
+        ).select_related('baseline', 'strategy__intervention_type')
+        by_id = {row.pk: row for row in rows}
+        missing = [run_id for run_id in run_ids if run_id not in by_id]
+        if missing:
+            raise ValidationError({'run_ids': f'Scenario run(s) not found for this Site: {missing}.'})
+        ordered = [by_id[run_id] for run_id in run_ids]
+        try:
+            report = compare_scenario_runs(ordered)
+        except ValueError as exc:
+            raise ValidationError({'run_ids': str(exc)}) from exc
+        return Response(report)
 
 
 class ScenarioDetailView(APIView):

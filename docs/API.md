@@ -59,6 +59,7 @@ These endpoints do not require authentication:
   - `GET/POST /api/sites/<site-id>/baselines/` lists or creates versioned Site BCC baselines.
   - `GET /api/baselines/<baseline-id>/` retrieves a baseline and its provenance.
   - `GET/POST /api/sites/<site-id>/scenarios/` lists or evaluates P0 scenario runs.
+  - `GET /api/sites/<site-id>/scenarios/compare/?run_ids=<id>,<id>` compares completed runs using the same baseline.
   - `GET /api/scenarios/<scenario-id>/` retrieves a stored result.
 
 The initial scenario operation accepts a baseline, one Strategy, and explicit
@@ -101,6 +102,13 @@ rejects missing required parameters, out-of-range values, and undeclared
 Strategy parameters. CMF metadata also reports `evidence_status`,
 `reference_condition`, and `calibration_domain`; these are provenance fields,
 not claims that an illustrative CMF is validated.
+
+The scenario comparison response preserves each run's strategy, baseline,
+calculation fingerprint, warnings, and reproducibility-relevant identity. It
+also aggregates BCC and PCC by severity (`K/A/B/C/U/N/V`) and reports avoided
+counts and reduction rates. Null or unavailable cells remain null in the
+aggregate rather than being treated as zero; vehicle totals are reported in
+vehicles and human levels in persons.
 
 Baseline `validation.n_v` reports optional no-injury (`N`) and damaged-vehicle
 (`V`) completeness without treating a missing value as zero. A cell with

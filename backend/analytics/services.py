@@ -16,6 +16,7 @@ from .engine import (
     pack,
 )
 from .models import BaselineCount, BaselineDataset
+from .provenance import scenario_reproducibility
 from cmfs.parameter_metadata import get_parameter_metadata
 from cmfs.applicability import catalog_applicability
 from cmfs.validation import validate_cmf
@@ -509,4 +510,74 @@ def evaluate_p0(baseline, inputs, strategy=None):
         'unavailable_categories': unavailable,
         'baseline_n_v': baseline_quality.get('n_v', {}),
         'warnings': warnings,
+    }
+
+
+def _runtime_severity_total(runtime, severity_index):
+    """Aggregate one runtime severity while preserving unavailable cells."""
+    values = []
+    for mode in range(1, 6):
+        cohort_start = 0 if severity_index == 7 else 1
+        cohort_end = 1 if severity_index == 7 else 36
+        values.extend(runtime[mode][severity_index][cohort_start:cohort_end])
+    if any(value is None for value in values):
+        return None
+    return sum(values)
+
+
+def compare_scenario_runs(runs):
+    """Build comparable severity totals for completed runs on one baseline."""
+    runs = list(runs)
+    if not runs:
+        raise ValueError('At least one scenario run is required.')
+    baseline_ids = {run.baseline_id for run in runs}
+    if len(baseline_ids) != 1:
+        raise ValueError('Scenario runs must use the same baseline to be compared.')
+    if any(run.status != 'completed' for run in runs):
+        raise ValueError('Only completed scenario runs can be compared.')
+
+    levels = ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+    comparisons = []
+    for run in runs:
+        outputs = run.outputs or {}
+        baseline_runtime = outputs.get('bcc')
+        proposed_runtime = outputs.get('pcc')
+        if not baseline_runtime or not proposed_runtime:
+            raise ValueError(f'Scenario run {run.pk} has no comparable BCC/PCC outputs.')
+        totals = {}
+        for index, level in enumerate(levels, start=1):
+            baseline_total = _runtime_severity_total(baseline_runtime, index)
+            proposed_total = _runtime_severity_total(proposed_runtime, index)
+            totals[level] = {
+                'units': 'vehicles' if level == 'V' else 'persons',
+                'baseline': baseline_total,
+                'proposed': proposed_total,
+                'avoided': (
+                    baseline_total - proposed_total
+                    if baseline_total is not None and proposed_total is not None
+                    else None
+                ),
+                'reduction_rate': (
+                    (baseline_total - proposed_total) / baseline_total
+                    if baseline_total not in (None, 0) and proposed_total is not None
+                    else None
+                ),
+            }
+        strategy = run.strategy
+        comparisons.append({
+            'run_id': run.pk,
+            'strategy_id': run.strategy_id,
+            'strategy_name': str(strategy) if strategy is not None else 'Explicit CMF',
+            'baseline_id': run.baseline_id,
+            'created_at': run.created_at,
+            'calculation_fingerprint': run.calculation_fingerprint,
+            'reproducibility': scenario_reproducibility(run),
+            'totals': totals,
+            'warnings': run.warnings,
+        })
+    return {
+        'baseline_id': runs[0].baseline_id,
+        'run_count': len(comparisons),
+        'levels': list(levels),
+        'comparisons': comparisons,
     }
