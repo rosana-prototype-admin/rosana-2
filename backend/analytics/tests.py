@@ -29,6 +29,7 @@ from .engine import (
 )
 from .services import (
     _baseline_primary,
+    calculate_economic_summary,
     compare_scenario_runs,
     evaluate_p0,
     validate_baseline,
@@ -47,6 +48,34 @@ def empty_human():
 
 
 class CountContractTests(SimpleTestCase):
+    def test_economic_summary_reports_nominal_lifecycle_cost_without_fake_valuation(self):
+        def runtime(value):
+            output = [[[None for _ in range(36)] for _ in range(8)] for _ in range(6)]
+            for mode in range(1, 6):
+                for severity in range(1, 7):
+                    for cohort_index in range(1, 36):
+                        output[mode][severity][cohort_index] = value
+                output[mode][7][0] = value
+            return output
+
+        summary = calculate_economic_summary(
+            {
+                'project_cost': 1000,
+                'installation_cost': 500,
+                'maintenance_cost': 100,
+                'service_life': 5,
+            },
+            runtime(2),
+            runtime(1),
+        )
+
+        self.assertEqual(summary['lifecycle_cost'], 2000)
+        self.assertEqual(summary['avoided_human_total'], 1050)
+        self.assertEqual(summary['avoided_vehicle_total'], 5)
+        self.assertAlmostEqual(summary['cost_per_avoided_human'], 2000 / 1050)
+        self.assertEqual(summary['benefit_valuation'], 'not_supplied')
+        self.assertEqual(summary['discounting'], 'not_applied')
+
     def test_compare_scenario_runs_aggregates_severity_totals(self):
         def runtime(human_value, vehicle_value):
             output = [[[None for _ in range(36)] for _ in range(8)] for _ in range(6)]

@@ -113,6 +113,15 @@ function ScenarioResults({ scenario }) {
         <span>Vehicle ECMF: <strong>{formatFactor(outputs.vehicle_effective_cmf)}</strong></span>
       </div>
 
+      {outputs.economic && (
+        <div className="analysis-result-factors" aria-label="Lifecycle cost summary">
+          <span>Lifecycle cost: <strong>{formatResult(outputs.economic.lifecycle_cost)} {outputs.economic.currency}</strong></span>
+          <span>Human outcomes avoided: <strong>{formatResult(outputs.economic.avoided_human_total)}</strong></span>
+          <span>Vehicle outcomes avoided: <strong>{formatResult(outputs.economic.avoided_vehicle_total)}</strong></span>
+          <span>Cost per avoided human outcome: <strong>{formatResult(outputs.economic.cost_per_avoided_human)} {outputs.economic.currency}</strong></span>
+        </div>
+      )}
+
       {reproducibility && (
         <div className={reproducibility.status === 'stale' ? 'analysis-baseline-warning' : 'analysis-select-help'} role="status">
           <strong>Reproducibility: {reproducibility.status.replace('_', ' ')}</strong>

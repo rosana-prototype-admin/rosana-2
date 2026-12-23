@@ -73,6 +73,14 @@ unavailable categories, and warnings.
 severity-only N conservation rule; it is not applied to prevention or combined
 strategies.
 
+Scenario outputs also include an `economic` summary when cost inputs are
+provided. It reports nominal lifecycle cost as project cost plus installation
+cost plus annual maintenance multiplied by service life, along with avoided
+human and vehicle outcomes and cost per avoided human outcome. No injury-value
+table, benefit valuation, or discount rate is assumed: `benefit_valuation` is
+`not_supplied` and `discounting` is `not_applied` until approved economic
+datasets and assumptions are configured.
+
 Each stored scenario also includes a `calculation_fingerprint` and a
 `reproducibility` report. The report compares the stored baseline, Strategy,
 catalog/custom CMF coefficients and metadata, selected CMF IDs, and calculation

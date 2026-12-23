@@ -484,6 +484,7 @@ def evaluate_p0(baseline, inputs, strategy=None):
     acc = _primary_output(human_acc, vehicle_acc)
     ccc = _primary_output(human_ccc, vehicle_ccc, allow_negative=True)
     pcc = _primary_output(human_pcc, vehicle_pcc)
+    economic = calculate_economic_summary(inputs, bcc['runtime'], pcc['runtime'])
     return {
         'bcc': bcc['runtime'],
         'acc': acc['runtime'],
@@ -509,6 +510,7 @@ def evaluate_p0(baseline, inputs, strategy=None):
         'cmf_title': getattr(cmf, 'title', None),
         'unavailable_categories': unavailable,
         'baseline_n_v': baseline_quality.get('n_v', {}),
+        'economic': economic,
         'warnings': warnings,
     }
 
@@ -523,6 +525,62 @@ def _runtime_severity_total(runtime, severity_index):
     if any(value is None for value in values):
         return None
     return sum(values)
+
+
+def calculate_economic_summary(inputs, baseline_runtime, proposed_runtime):
+    """Return transparent lifecycle costs without assuming benefit valuations."""
+    cost_fields = ('project_cost', 'installation_cost', 'maintenance_cost', 'service_life')
+    values = {}
+    for field in cost_fields:
+        value = inputs.get(field, 0)
+        if not _is_number(value) or value < 0:
+            raise AnalyticsValidationError(f'{field} must be a non-negative number.')
+        values[field] = float(value)
+
+    avoided = {}
+    human_levels = ('K', 'A', 'B', 'C', 'U', 'N')
+    for index, level in enumerate(human_levels, start=1):
+        baseline_total = _runtime_severity_total(baseline_runtime, index)
+        proposed_total = _runtime_severity_total(proposed_runtime, index)
+        avoided[level] = (
+            baseline_total - proposed_total
+            if baseline_total is not None and proposed_total is not None
+            else None
+        )
+    vehicle_baseline = _runtime_severity_total(baseline_runtime, 7)
+    vehicle_proposed = _runtime_severity_total(proposed_runtime, 7)
+    avoided['V'] = (
+        vehicle_baseline - vehicle_proposed
+        if vehicle_baseline is not None and vehicle_proposed is not None
+        else None
+    )
+    human_avoided = (
+        sum(avoided[level] for level in human_levels)
+        if all(avoided[level] is not None for level in human_levels)
+        else None
+    )
+    lifecycle_cost = (
+        values['project_cost'] + values['installation_cost']
+        + values['maintenance_cost'] * values['service_life']
+    )
+    return {
+        'status': 'complete' if human_avoided is not None and avoided['V'] is not None else 'partial',
+        'currency': inputs.get('currency', 'USD'),
+        'cost_basis': 'nominal',
+        'project_cost': values['project_cost'],
+        'installation_cost': values['installation_cost'],
+        'maintenance_cost_annual': values['maintenance_cost'],
+        'service_life_years': values['service_life'],
+        'lifecycle_cost': lifecycle_cost,
+        'avoided': avoided,
+        'avoided_human_total': human_avoided,
+        'avoided_vehicle_total': avoided['V'],
+        'cost_per_avoided_human': (
+            lifecycle_cost / human_avoided if human_avoided and human_avoided > 0 else None
+        ),
+        'benefit_valuation': 'not_supplied',
+        'discounting': 'not_applied',
+    }
 
 
 def compare_scenario_runs(runs):
