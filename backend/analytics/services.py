@@ -583,6 +583,70 @@ def calculate_economic_summary(inputs, baseline_runtime, proposed_runtime):
     }
 
 
+def _scenario_outcome_summary(outputs):
+    levels = ('K', 'A', 'B', 'C', 'U', 'N', 'V')
+    baseline_runtime = outputs.get('bcc') or []
+    proposed_runtime = outputs.get('pcc') or []
+    summary = {}
+    for index, level in enumerate(levels, start=1):
+        baseline_total = _runtime_severity_total(baseline_runtime, index)
+        proposed_total = _runtime_severity_total(proposed_runtime, index)
+        summary[level] = {
+            'baseline': baseline_total,
+            'proposed': proposed_total,
+            'avoided': (
+                baseline_total - proposed_total
+                if baseline_total is not None and proposed_total is not None
+                else None
+            ),
+        }
+    return summary
+
+
+def sensitivity_analysis(run, parameters):
+    """Evaluate explicit one-at-a-time parameter values without saving runs."""
+    if not isinstance(parameters, dict) or not parameters:
+        raise AnalyticsValidationError('parameters must be a non-empty object.')
+    if len(parameters) > 10:
+        raise AnalyticsValidationError('A sensitivity request may contain at most 10 parameters.')
+    base_inputs = dict(run.inputs or {})
+    allowed = {
+        'ir0', 'ir1', 'human_af', 'vehicle_af', 'ti0', 'ti1', 'cmf0', 'cmf1',
+        'vehicle_ecmf', 'project_cost', 'installation_cost', 'maintenance_cost',
+        'service_life',
+    }
+    if run.strategy is not None and base_inputs.get('use_catalog_cmf', True):
+        allowed.update(item['key'] for item in get_parameter_metadata(run.strategy.intervention_type.cmf))
+    cases = []
+    for parameter, values in parameters.items():
+        if parameter not in allowed:
+            raise AnalyticsValidationError(f'Sensitivity parameter is not supported: {parameter}.')
+        if not isinstance(values, list) or not values or len(values) > 20:
+            raise AnalyticsValidationError(f'Sensitivity values for {parameter} must be a list of 1 to 20 numbers.')
+        for value in values:
+            if isinstance(value, bool) or not _is_number(value):
+                raise AnalyticsValidationError(f'Sensitivity value for {parameter} must be numeric.')
+            inputs = dict(base_inputs)
+            inputs[parameter] = value
+            validate_strategy_inputs(run.strategy, inputs)
+            outputs = evaluate_p0(run.baseline, inputs, strategy=run.strategy)
+            cases.append({
+                'parameter': parameter,
+                'value': value,
+                'outcomes': _scenario_outcome_summary(outputs),
+                'economic': outputs.get('economic'),
+                'warnings': outputs.get('warnings', []),
+            })
+    return {
+        'scenario_id': run.pk,
+        'baseline_id': run.baseline_id,
+        'source_calculation_fingerprint': run.calculation_fingerprint,
+        'reproducibility': scenario_reproducibility(run),
+        'method': 'one_at_a_time',
+        'cases': cases,
+    }
+
+
 def compare_scenario_runs(runs):
     """Build comparable severity totals for completed runs on one baseline."""
     runs = list(runs)

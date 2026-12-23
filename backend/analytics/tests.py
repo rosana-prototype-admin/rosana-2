@@ -637,6 +637,18 @@ class BaselineApiTests(APITestCase):
         self.assertEqual(len(response.data['calculation_fingerprint']), 64)
         self.assertEqual(response.data['reproducibility']['status'], 'current')
 
+        sensitivity = self.client.post(
+            f"/api/scenarios/{response.data['id']}/sensitivity/",
+            {'parameters': {'ir1': [0.5, 1.0]}},
+            format='json',
+        )
+
+        self.assertEqual(sensitivity.status_code, status.HTTP_200_OK, sensitivity.data)
+        self.assertEqual(sensitivity.data['method'], 'one_at_a_time')
+        self.assertEqual(len(sensitivity.data['cases']), 2)
+        self.assertEqual(sensitivity.data['cases'][0]['parameter'], 'ir1')
+        self.assertIn('economic', sensitivity.data['cases'][0])
+
         self.baseline.source_name = 'updated after run'
         self.baseline.save(update_fields=['source_name', 'modified_at'])
         detail = self.client.get(f"/api/scenarios/{response.data['id']}/")

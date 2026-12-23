@@ -10,4 +10,5 @@ urlpatterns = [
     path('sites/<int:site_pk>/scenarios/', views.SiteScenarioListCreateView.as_view(), name='site-scenario-list'),
     path('sites/<int:site_pk>/scenarios/compare/', views.SiteScenarioComparisonView.as_view(), name='site-scenario-compare'),
     path('scenarios/<int:pk>/', views.ScenarioDetailView.as_view(), name='scenario-detail'),
+    path('scenarios/<int:pk>/sensitivity/', views.ScenarioSensitivityView.as_view(), name='scenario-sensitivity'),
 ]

@@ -21,3 +21,8 @@ export async function compareScenarios(siteId, runIds) {
   })
   return data
 }
+
+export async function runScenarioSensitivity(id, parameters) {
+  const { data } = await client.post(`/scenarios/${id}/sensitivity/`, { parameters })
+  return data
+}

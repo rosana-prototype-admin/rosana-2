@@ -61,6 +61,7 @@ These endpoints do not require authentication:
   - `GET/POST /api/sites/<site-id>/scenarios/` lists or evaluates P0 scenario runs.
   - `GET /api/sites/<site-id>/scenarios/compare/?run_ids=<id>,<id>` compares completed runs using the same baseline.
   - `GET /api/scenarios/<scenario-id>/` retrieves a stored result.
+  - `POST /api/scenarios/<scenario-id>/sensitivity/` evaluates explicit one-at-a-time parameter values without saving new runs.
 
 The initial scenario operation accepts a baseline, one Strategy, and explicit
 `inputs`. When a Strategy has a catalog CMF, it is used by default; the request
@@ -80,6 +81,12 @@ human and vehicle outcomes and cost per avoided human outcome. No injury-value
 table, benefit valuation, or discount rate is assumed: `benefit_valuation` is
 `not_supplied` and `discounting` is `not_applied` until approved economic
 datasets and assumptions are configured.
+
+Sensitivity requests use `{"parameters": {"ir1": [0.5, 0.75, 1.0]}}` and
+return one case per value with outcome totals, economic summary, warnings, and
+the source run fingerprint. Values are validated by the same Strategy and CMF
+rules as a normal scenario run; sensitivity cases are exploratory and are not
+persisted as ScenarioRun records.
 
 Each stored scenario also includes a `calculation_fingerprint` and a
 `reproducibility` report. The report compares the stored baseline, Strategy,

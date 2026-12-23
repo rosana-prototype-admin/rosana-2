@@ -10,7 +10,13 @@ from projects.permissions import can_read, enforce_site_write_access
 from .models import BaselineDataset, ScenarioRun
 from .provenance import build_scenario_snapshot, fingerprint_snapshot
 from .serializers import BaselineDatasetSerializer, ScenarioRunSerializer
-from .services import compare_scenario_runs, evaluate_p0, validate_baseline, validate_strategy_inputs
+from .services import (
+    compare_scenario_runs,
+    evaluate_p0,
+    sensitivity_analysis,
+    validate_baseline,
+    validate_strategy_inputs,
+)
 
 
 class SiteScopedView(APIView):
@@ -157,3 +163,22 @@ class ScenarioDetailView(APIView):
         if not can_read(request.user, run.site.get_opportunity()):
             raise PermissionDenied('You do not have access to this scenario.')
         return Response(ScenarioRunSerializer(run).data)
+
+
+class ScenarioSensitivityView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        run = get_object_or_404(
+            ScenarioRun.objects.select_related(
+                'site__project__opportunity__lead_agency', 'baseline', 'strategy__intervention_type'
+            ).prefetch_related('baseline__counts', 'baseline__source_aggregates'),
+            pk=pk,
+        )
+        if not can_read(request.user, run.site.get_opportunity()):
+            raise PermissionDenied('You do not have access to this scenario.')
+        try:
+            report = sensitivity_analysis(run, request.data.get('parameters'))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValidationError({'parameters': str(exc)}) from exc
+        return Response(report)
